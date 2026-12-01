@@ -1,0 +1,22 @@
+// Created: 12/29/2000  (RK)
+// Last modified: 2/06/2011  (RK)
+// Please report any problems or bugs to kochhar@physiology.wisc.edu (no longer this version, mostly rewritten)
+// The latest version of this routine can be found at:
+//     http://www.neurophys.wisc.edu/ravi/software/killproc/
+// Check whether the process "szToFind" is currently running in memory
+// This works for Win/95/98/ME and also Win/NT/2000/XP
+// The process name is case-insensitive, i.e. "notepad.exe" and "NOTEPAD.EXE"
+// will both work (for szToFind)
+// Return codes are as follows:
+//   0   = Process was not found
+//   1   = Process was found / Wait success
+//   605 = Unable to search for process
+//   606 = Unable to identify system type
+//   607 = Unsupported OS
+//   100 = WaitForEnd - WAIT_TIMEOUT (reached timeout)
+// Change history:
+//  3/10/2002   - Fixed memory leak in some cases (hSnapShot and
+//                and hSnapShotm were not being closed sometimes)
+//  6/13/2003   - Removed iFound (was not being used, as pointed out
+//                by John Emmas)
+//  06/02/2011  - mostly rewritten, added support for kill/wait and 64bit, removed support for Win 9x (sorry bro); by hnedka

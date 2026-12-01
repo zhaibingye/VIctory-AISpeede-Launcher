@@ -1,0 +1,9 @@
+/launcher.properties
+/.gradle/
+/.build-tools/
+/.kotlin/
+/build/
+/dist/
+.idea/
+*.iml
+hs_err_pid*.log

@@ -1,0 +1,41 @@
+#Requires -Version 5.1
+# Test only a trusted local output from ../package.ps1; never extract arbitrary Internet ZIPs here.
+# Does not run the launcher, downloader or any native tool, connect to peers, or touch an existing profile.
+[CmdletBinding()]
+param()
+$ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/../support/EE-Runtime.ps1"
+$root = [IO.Path]::GetFullPath("$PSScriptRoot/../../..")
+$java = "$root/.build-tools/jdk-17.0.21.1+2/bin/java.exe"
+$zip = "$root/build/public-release/VIctoryLauncher-v1.0.0-windows-x64.zip"
+foreach ($p in $java,$zip) { Assert-PlainPath $p; if (![IO.File]::Exists($p)) { throw "Missing test input: $p" } }
+$work = Join-Path "$root/build" ('public-test-' + [guid]::NewGuid().ToString('N'))
+Assert-PlainPath $work
+$null = New-Item $work -ItemType Directory
+$local = $env:LOCALAPPDATA
+try {
+    $ee = Get-EEPins $root; $crt = Get-CRTPins $root
+    $pkg = [IO.Compression.ZipFile]::OpenRead($zip)
+    try {
+        $tools = @($pkg.Entries.FullName | Where-Object { $_.StartsWith('VIctoryLauncher/tools/') } | ForEach-Object { $_.Substring('VIctoryLauncher/tools/'.Length) })
+        $required = @($ee.Keys)+@($crt.Keys)+@('gpu-probe.exe','launch-game.exe','private-qbit.dll')
+        if ((Compare-Object -CaseSensitive $required $tools) -or ($pkg.Entries.FullName -match '(Prepare-Downloader|\.pdb$|/\$PLUGINSDIR/|/launcher\.properties$)')) { throw 'Wrong public ZIP (thin, stale or unexpected tools)' }
+    } finally { $pkg.Dispose() }
+    [IO.Compression.ZipFile]::ExtractToDirectory($zip,$work)
+    $image = [IO.Path]::GetFullPath("$work/VIctoryLauncher")
+    Assert-PinnedFiles "$image/tools" $ee; Assert-PinnedFiles "$image/tools" $crt
+    $env:LOCALAPPDATA = [IO.Path]::GetFullPath("$work/test-local")
+    & $java '-Djava.awt.headless=true' '-Dfile.encoding=UTF-8' -cp "$image/app/*" "$PSScriptRoot/CheckLocalImport.java" $image
+    if ($LASTEXITCODE) { throw 'Packaged launcher runtime check failed.' }
+    Write-Host 'PASS: offline full ZIP inventory, hashes, launcher runtime verification and local import.'
+} finally {
+    $env:LOCALAPPDATA = $local
+    function Assert-PlainTree($dir) {
+        foreach ($item in (Get-ChildItem -LiteralPath $dir -Force)) {
+            if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Refusing cleanup across link: $($item.FullName)" }
+            if ($item.PSIsContainer) { Assert-PlainTree $item.FullName }
+        }
+    }
+    Assert-PlainPath $work; Assert-PlainTree $work
+    Remove-Item -LiteralPath $work -Recurse -Force
+}

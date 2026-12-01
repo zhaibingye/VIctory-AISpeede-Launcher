@@ -1,0 +1,342 @@
+// Copyright (C) 烨染霜华. SPDX-License-Identifier: GPL-3.0-only
+package launcher
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import java.awt.EventQueue
+import java.nio.file.Path
+import javax.swing.Timer
+
+internal enum class DownloadKind { ENGINE, GAME, DLSS, DRIVER }
+internal enum class DownloadPhase { RUNNING, PAUSING, PAUSED, CANCELLING, FINALIZING, FAILED, DONE }
+
+internal data class DownloadRow(
+    val kind: DownloadKind, val title: String, val target: String, val phase: DownloadPhase,
+    val meters: List<TransferMeter>, val message: String, val managed: Boolean,
+    val cleanup: TransferStop? = null, val commitStarted: Boolean = false,
+    val parts: Map<SeedPart, PartState> = emptyMap(), val split: Boolean = parts.isNotEmpty(), val dormant: Boolean = false,
+) {
+    val working get() = phase in workingPhases
+    val allRemoved get() = parts.isNotEmpty() && parts.values.all { it.removed }
+    val canPause get() = managed && !split && phase == DownloadPhase.RUNNING
+    val canResume get() = managed && cleanup == null && (phase == DownloadPhase.FAILED ||
+        phase == DownloadPhase.PAUSED && (!dormant || parts.values.any { it.pending }))
+    val canControlParts get() = split && !commitStarted && (phase == DownloadPhase.RUNNING || phase == DownloadPhase.PAUSED || phase == DownloadPhase.FAILED)
+    // A cleanup failure can only retry its original cancel mode. Never restart a partially purged job.
+    fun canCancel(purge: Boolean): Boolean {
+        if (!managed || split || (purge && commitStarted)) return false
+        if (cleanup != null) return phase == DownloadPhase.FAILED && purge == (cleanup == TransferStop.PURGE)
+        return canPause || canResume
+    }
+    val canDismiss get() = phase == DownloadPhase.DONE || (!managed && phase == DownloadPhase.FAILED)
+
+    private companion object {
+        val workingPhases = setOf(DownloadPhase.RUNNING, DownloadPhase.PAUSING, DownloadPhase.CANCELLING, DownloadPhase.FINALIZING)
+    }
+}
+
+/** Commands are EDT-only. Workers own all transfer/cleanup I/O; callbacks and observable snapshots are on the EDT. */
+internal class DownloadCenter(val log: (String) -> Unit, val changed: () -> Unit = {}) {
+    private class Attempt(onCommit: (Attempt) -> Unit) {
+        private val latest = linkedMapOf<String, TransferMeter>()
+        private var dirty = false
+        @Synchronized private fun offer(meter: TransferMeter) { latest[meter.name] = meter; dirty = true }
+        @Synchronized fun drain(): List<TransferMeter>? {
+            if (!dirty) return null
+            dirty = false
+            return latest.values.toList()
+        }
+        val control = TransferControl(::offer) { onCommit(this) }
+    }
+
+    // run returns a continuation: applying an installed path and other coordinator side effects belong on the EDT.
+    private class Slot(var row: DownloadRow, val job: ManagedTransfer?, val run: (TransferControl, (String) -> Unit) -> (() -> Unit)) {
+        val split = job as? SplitTransfer
+        var attempt: Attempt? = null
+        // A failed worker may lose its transient pending flag. Only a removal acknowledgement discharges cleanup.
+        val cleanups = mutableMapOf<SeedPart, PartAction>()
+        var commandDuringRun = false
+    }
+    private val slots = mutableMapOf<DownloadKind, Slot>()
+    var closing by mutableStateOf(false)
+        private set
+    private var disposed = false
+    private var ready: (() -> Unit)? = null
+    private var onDrainFailure: ((String) -> Unit)? = null
+    private var drainError: String? = null
+    private val timer = Timer(125) {
+        var dirty = false
+        for (slot in slots.values) {
+            if (flush(slot)) dirty = true
+            if (closing && pauseDrained(slot)) dirty = true
+        }
+        if (dirty) publish()
+    }
+    var rows: List<DownloadRow> by mutableStateOf(emptyList())
+        private set
+    val hasWorking get() = rows.any { it.working }
+    val hasExternalWorking get() = rows.any { !it.managed && it.working }
+    fun occupied(kind: DownloadKind) = rows.any { it.kind == kind && !it.canDismiss }
+
+    private fun edt() = check(EventQueue.isDispatchThread()) { "DownloadCenter commands must run on the EDT" }
+    private fun note(message: String) { runCatching { log(message) } }
+    private fun detail(e: Throwable) = e.localizedMessage ?: e.toString()
+    private fun current(slot: Slot, attempt: Attempt) = slots[slot.row.kind] === slot && slot.attempt === attempt
+    private fun parts(slot: Slot): Map<SeedPart, PartState> {
+        val raw = slot.split?.partStates().orEmpty()
+        slot.cleanups.keys.removeAll { raw[it]?.let { state -> state.removed && !state.pending } == true }
+        return if (slot.cleanups.isEmpty()) raw else raw.mapValues { (part, state) ->
+            slot.cleanups[part]?.let { state.copy(actions = state.actions.intersect(setOf(it))) } ?: state
+        }
+    }
+    private fun flush(slot: Slot): Boolean {
+        val parts = parts(slot)
+        val meters = slot.attempt?.drain()
+        if (meters == null && parts == slot.row.parts) return false
+        slot.row = slot.row.copy(meters = meters ?: slot.row.meters, parts = parts)
+        return true
+    }
+    private fun publish() {
+        rows = DownloadKind.entries.mapNotNull { slots[it]?.row }
+        // Even unexpected disposal must let an accepted part cleanup finish before pausing its sibling.
+        if (hasWorking) timer.start() else timer.stop()
+        if (!disposed) runCatching(changed).onFailure { note("下载视图更新失败：${detail(it)}") }
+        if (closing && !hasWorking) {
+            val callback = ready
+            val failed = onDrainFailure
+            val error = drainError
+            ready = null; onDrainFailure = null; drainError = null // consume before calling out
+            // A coordinator with a failure callback still needs to finish its other producer and OS sweep.
+            if (error != null && failed == null && !disposed) closing = false
+            if (callback != null) runCatching { if (error == null) callback() else failed?.invoke(error) }
+                .onFailure { note("退出回调失败：${detail(it)}"); closing = disposed }
+        }
+    }
+
+    fun start(kind: DownloadKind, title: String, target: String, job: ManagedTransfer, onSuccess: (Path) -> Unit): Boolean =
+        add(kind, title, target, job) { control, report ->
+            val result = job.run(control, report)
+            val apply = { onSuccess(result) }
+            apply
+        }
+
+    fun external(kind: DownloadKind, title: String, target: String, work: ((TransferMeter) -> Unit) -> Unit, onSuccess: () -> Unit): Boolean =
+        add(kind, title, target, null) { control, _ -> work(control::report); onSuccess }
+
+    private fun add(kind: DownloadKind, title: String, target: String, job: ManagedTransfer?, run: (TransferControl, (String) -> Unit) -> (() -> Unit)): Boolean {
+        edt()
+        if (disposed || closing || occupied(kind)) return false
+        val slot = Slot(DownloadRow(kind, title, target, DownloadPhase.RUNNING, emptyList(), "正在执行", job != null,
+            split = job is SplitTransfer), job, run)
+        slots[kind] = slot
+        launch(slot)
+        return true
+    }
+
+    private fun launch(slot: Slot) {
+        val attempt = Attempt { started -> EventQueue.invokeLater {
+            if (current(slot, started) && slot.row.phase == DownloadPhase.RUNNING) {
+                slot.row = slot.row.copy(phase = DownloadPhase.FINALIZING, message = "正在完成安装，不能中断", commitStarted = true)
+                publish()
+            }
+        } }
+        check(slot.attempt == null)
+        slot.attempt = attempt
+        slot.commandDuringRun = false
+        slot.row = slot.row.copy(phase = DownloadPhase.RUNNING, message = "正在执行", meters = emptyList(), dormant = false)
+        flush(slot)
+        val report = logger(slot, attempt)
+        background(slot.row.kind) {
+            val result = runCatching {
+                attempt.control.checkpoint()
+                slot.run(attempt.control, report).also {
+                    // Jobs must enter the barrier *before* publishing. Also seal read-only / no-op successes.
+                    if (slot.job != null && !attempt.control.committed) attempt.control.beginCommit()
+                }
+            }
+            EventQueue.invokeLater { if (current(slot, attempt)) finished(slot, attempt, result) }
+        }
+        publish()
+    }
+
+    private fun logger(slot: Slot, attempt: Attempt): (String) -> Unit = { line ->
+        EventQueue.invokeLater { if (current(slot, attempt) && !disposed) note(line) }
+    }
+    // At most one live operation per kind. No idle pool threads and no shutdownNow interrupting a driver or purge.
+    private fun background(kind: DownloadKind, action: () -> Unit) =
+        Thread(action, "victory-transfer-${kind.name.lowercase()}").apply { isDaemon = false; start() }
+
+    private fun finished(slot: Slot, attempt: Attempt, result: Result<() -> Unit>) {
+        flush(slot)
+        slot.attempt = null
+        val error = result.exceptionOrNull()
+        // Only an accepted request authorizes cancellation, never an exception from a nested/external operation.
+        val stop = attempt.control.reason
+        when {
+            stop == TransferStop.KEEP || stop == TransferStop.PURGE -> {
+                // The worker has left run(), including its finally blocks. Only now may cleanup touch its files.
+                if (error != null && error !is TransferInterrupted) note("停止传输时：${detail(error)}")
+                clean(slot, stop)
+            }
+            slot.split != null && error is PairRemoved -> slots.remove(slot.row.kind)
+            slot.split != null && error is PairDormant -> {
+                // The worker can decide to unwind just before a command arrives on the EDT.
+                val moreWork = slot.row.parts.values.any { it.pending || it.running }
+                if (moreWork && slot.commandDuringRun) { launch(slot); return }
+                // A blocked resource (including failed cleanup) can be retried on its tile.
+                val unfinished = needsDrain(slot)
+                val message = if (unfinished) "资源操作尚未完成，请查看对应资源并重试。"
+                    else "正在等待资源；请在对应资源下继续下载或重新添加。"
+                slot.row = slot.row.copy(phase = DownloadPhase.PAUSED, dormant = true, message = message)
+                if (closing && unfinished && drainError == null) drainError = "${slot.row.title}：$message"
+            }
+            slot.cleanups.isNotEmpty() && (error == null || error is TransferInterrupted) ->
+                fail(slot, "资源清理尚未完成，请重试原操作。")
+            error is TransferInterrupted && error.reason == TransferStop.PAUSE && stop == TransferStop.PAUSE ->
+                slot.row = slot.row.copy(phase = DownloadPhase.PAUSED, message = "已暂停，保留进度")
+            error != null -> fail(slot, "任务失败：${detail(error)}")
+            else -> {
+                // Keep the slot occupied while applying the result, even if onSuccess opens a modal dialog.
+                val callbackError = if (disposed) null else runCatching(result.getOrThrow()).exceptionOrNull()
+                val message = if (callbackError == null) "已完成" else "任务已完成，但处理结果失败：${detail(callbackError)}"
+                slot.row = slot.row.copy(phase = DownloadPhase.DONE, message = message)
+                if (callbackError != null) note(message)
+            }
+        }
+        publish()
+    }
+
+    fun pause(kind: DownloadKind) {
+        edt(); if (disposed || closing) return
+        val slot = slots[kind] ?: return
+        if (slot.row.canPause && request(slot, TransferStop.PAUSE)) publish()
+    }
+    fun resume(kind: DownloadKind) {
+        edt(); if (disposed || closing) return
+        slots[kind]?.takeIf { it.row.canResume }?.let(::retry)
+    }
+
+    fun part(kind: DownloadKind, part: SeedPart, action: PartAction, authorize: () -> Boolean = { true }) {
+        edt()
+        val slot = slots[kind] ?: return
+        val job = slot.split ?: return
+        fun allowed(): Boolean {
+            if (disposed || closing || slots[kind] !== slot || !slot.row.canControlParts || slot.attempt?.control?.committed == true) return false
+            return action in parts(slot)[part]?.actions.orEmpty() // live command set, not the last UI snapshot
+        }
+        // A confirmation pumps the EDT: another payload may change, the selected action may expire,
+        // or the entire installation may be replaced. Never carry approval into the replacement.
+        if (!allowed() || !authorize() || !allowed() || !job.requestPart(part, action)) return
+        if (action == PartAction.CANCEL || action == PartAction.PURGE) slot.cleanups[part] = action
+        if (slot.attempt == null) launch(slot) else {
+            slot.commandDuringRun = true
+            flush(slot); publish()
+        }
+    }
+
+    // Retry the same worker, preserving both payloads' independent modes. Never call the whole-job cancel().
+    private fun retry(slot: Slot) {
+        flush(slot)
+        for ((part, action) in slot.cleanups) {
+            val state = slot.row.parts[part]
+            if (state?.pending != true && (action !in state?.actions.orEmpty() || slot.split?.requestPart(part, action) != true)) {
+                fail(slot, "${part.title}的清理未确认，无法重试原操作。")
+                if (!closing) publish() // quiesce publishes after inspecting every slot
+                return
+            }
+        }
+        launch(slot)
+    }
+    fun cancel(kind: DownloadKind, purge: Boolean, authorize: () -> Boolean = { true }) {
+        edt(); if (disposed || closing) return
+        val slot = slots[kind]?.takeIf { it.row.canCancel(purge) } ?: return
+        // A confirmation pumps the EDT. Never apply it to a replacement task, or past a commit barrier.
+        if (!authorize() || disposed || closing || slots[kind] !== slot || !slot.row.canCancel(purge)) return
+        val stop = if (purge) TransferStop.PURGE else TransferStop.KEEP
+        if (slot.attempt == null) clean(slot, stop) else if (!request(slot, stop)) return
+        publish()
+    }
+    fun dismiss(kind: DownloadKind) {
+        edt(); if (disposed || closing || slots[kind]?.row?.canDismiss != true) return
+        slots.remove(kind); publish()
+    }
+    private fun request(slot: Slot, stop: TransferStop): Boolean {
+        if (slot.attempt?.control?.request(stop) != true) return false // synchronous barrier, even if FINALIZING is still queued
+        slot.row = if (stop == TransferStop.PAUSE) slot.row.copy(phase = DownloadPhase.PAUSING, message = "正在安全暂停")
+        else slot.row.copy(phase = DownloadPhase.CANCELLING, message = "正在安全取消", cleanup = stop)
+        return true
+    }
+
+    private fun clean(slot: Slot, stop: TransferStop) {
+        val job = checkNotNull(slot.job)
+        val attempt = Attempt {} // new identity also rejects delayed messages from run() or an earlier cleanup
+        slot.attempt = attempt
+        slot.row = slot.row.copy(phase = DownloadPhase.CANCELLING, cleanup = stop,
+            message = if (stop == TransferStop.PURGE) "正在清理临时文件" else "正在取消并保留进度")
+        val report = logger(slot, attempt)
+        background(slot.row.kind) {
+            val error = runCatching { job.cancel(stop == TransferStop.PURGE, report) }.exceptionOrNull()
+            EventQueue.invokeLater {
+                if (current(slot, attempt)) {
+                    slot.attempt = null
+                    if (error == null) slots.remove(slot.row.kind)
+                    else fail(slot, "取消未完成，请重试相同的取消操作：${detail(error)}")
+                    publish()
+                }
+            }
+        }
+    }
+
+    private fun fail(slot: Slot, message: String) {
+        slot.row = slot.row.copy(phase = DownloadPhase.FAILED, message = message, dormant = false)
+        // A failed flush/cleanup isn't a successful exit. Keep the exact operation available for inspection/retry.
+        if (closing && !disposed && drainError == null) drainError = "${slot.row.title}：$message"
+        note("${slot.row.title}：$message")
+    }
+
+    /** Always use this for orderly exit, even if !hasWorking: an earlier cancellation may still need cleanup.
+     * Paused jobs keep their durable resume data. External work, commits and previously accepted cancellations
+     * drain (a failed cleanup retries its original mode once). A fresh failure reopens controls instead of exiting. */
+    fun pauseForExit(onReady: () -> Unit) = pauseForExit(null, onReady)
+    fun pauseForExit(onFailure: ((String) -> Unit)?, onReady: () -> Unit) {
+        edt(); if (closing || disposed) return
+        closing = true
+        ready = onReady; onDrainFailure = onFailure; drainError = null
+        quiesce()
+    }
+    /** The coordinator abandoned a verified handoff (e.g. play failed). Preserve paused tasks for explicit resume. */
+    fun reopen() {
+        edt(); check(!disposed && !hasWorking && ready == null)
+        closing = false
+    }
+    fun dispose() {
+        edt(); if (disposed) return
+        disposed = true; closing = true; ready = null
+        quiesce() // also safe on unexpected window disposal; no worker joins on the EDT
+    }
+    private fun pauseDrained(slot: Slot): Boolean {
+        if (slot.job == null || slot.row.phase != DownloadPhase.RUNNING) return false
+        val parts = slot.row.parts.values
+        // Wait for pending commands to settle (acknowledged or explicitly failed), and do not
+        // race PairRemoved with a global pause after the last removal.
+        if (parts.any { it.pending } || slot.row.allRemoved) return false
+        return request(slot, TransferStop.PAUSE)
+    }
+    // A failed final retirement is also unfinished cleanup: both per-part removals may already
+    // be acknowledged, but only PairRemoved confirms release of the shared workspace.
+    private fun needsDrain(slot: Slot) = slot.cleanups.isNotEmpty() || slot.row.parts.values.any { it.pending } || slot.row.allRemoved
+    private fun quiesce() {
+        for (slot in slots.values.toList()) {
+            flush(slot)
+            val cleanup = slot.row.cleanup
+            when {
+                slot.row.phase == DownloadPhase.RUNNING -> pauseDrained(slot)
+                slot.row.phase in setOf(DownloadPhase.FAILED, DownloadPhase.PAUSED) && needsDrain(slot) -> retry(slot)
+                slot.row.phase == DownloadPhase.FAILED && cleanup != null -> clean(slot, cleanup)
+                // PAUSED and ordinary FAILED already relinquished their files; leave resume data untouched.
+            }
+        }
+        publish()
+    }
+}

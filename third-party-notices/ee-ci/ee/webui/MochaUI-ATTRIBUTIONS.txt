@@ -1,0 +1,127 @@
+src/webui/www/private/scripts/lib/mocha-0.9.6.js
+
+/*
+
+Script: Core.js
+	MUI - A Web Applications User Interface Framework.
+
+Copyright:
+	Copyright (c) 2007-2009 Greg Houston, <http://greghoustondesign.com/>.
+
+License:
+	MIT-style license.
+
+Contributors:
+	- Scott F. Frederick
+	- Joel Lindau
+
+Note:
+	This documentation is taken directly from the javascript source files. It is built using Natural Docs.
+
+*/
+
+src/webui/www/private/scripts/lib/mocha-0.9.6.js
+
+/*
+
+Script: Arrange-tile.js
+	Cascade windows.
+
+Copyright:
+	Copyright (c) 2007-2009 Greg Houston, <http://greghoustondesign.com/>.
+
+Authors:
+	Harry Roberts and Greg Houston
+
+License:
+	MIT-style license.
+
+Requires:
+	Core.js, Window.js
+
+Syntax:
+	(start code)
+	MUI.arrangeTile();
+	(end)
+
+*/
+
+src/webui/www/private/css/Core.css
+
+/*
+
+Core.css for Mocha UI
+
+Theme: Default
+
+Copyright:
+    Copyright (c) 2007-2009 Greg Houston, <http://greghoustondesign.com/>.
+
+License:
+    MIT-style license.
+
+Notes:
+    CSS rules in this file:
+
+    1. Rules required by all MochaUI components or are shared by more than one.
+    2. Theme specific adjustments to plugin styles.
+    3. Miscellaneous rules that have no better place to go.
+
+*/
+
+src/webui/www/private/css/Layout.css
+
+/*
+
+Core.css for Mocha UI
+
+Theme: Default
+
+Copyright:
+    Copyright (c) 2007-2009 Greg Houston, <http://greghoustondesign.com/>.
+
+License:
+    MIT-style license.
+
+Required by:
+    Layout.js
+
+*/
+
+src/webui/www/private/css/Tabs.css
+
+/*
+
+Tabs.css for Mocha UI
+
+Theme: Default
+
+Copyright:
+    Copyright (c) 2007-2009 Greg Houston, <http://greghoustondesign.com/>.
+
+License:
+    MIT-style license.
+
+Required by:
+    Tabs.js
+
+*/
+
+src/webui/www/private/css/Window.css
+
+/*
+
+Window.css for Mocha UI
+
+Theme: Default
+
+Copyright:
+    Copyright (c) 2007-2009 Greg Houston, <http://greghoustondesign.com/>.
+
+License:
+    MIT-style license.
+
+Required by:
+    Window.js and Modal.css
+
+*/

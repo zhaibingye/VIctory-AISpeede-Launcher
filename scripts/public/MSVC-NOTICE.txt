@@ -1,0 +1,26 @@
+Microsoft Visual C++ v14 Runtime (x64), file/product version 14.52.37029.0
+Copyright (c) Microsoft Corporation. All rights reserved.
+
+Separate, unmodified Microsoft object code; not a part of the launcher's or
+qBittorrent's GPL grant. Do not subject the Microsoft files to those licenses.
+The five application-local DLLs are listed in msvc-redist.sha256 (paths are
+relative to tools/). See MSVC-V14-LICENSE.txt for the Microsoft runtime terms.
+End-user terms: https://aka.ms/VCRedistLicense
+Official English document (2025-10-01; plain text rendition accompanies this notice):
+https://visualstudio.microsoft.com/wp-content/uploads/2025/10/Visual-C-V14-License-Redistributable_and_Runtime_ENU.docx
+DOCX SHA-256: 08651651a7602fc7c0e2763de0fde1ff9f868df2780597cd1775ee9d6441c783
+
+Source of binary files (not a dependency of the end user): Microsoft Visual
+Studio 2026 distribution catalog, Microsoft.VC.14.52.CRT.Redist.X64.base
+14.52.37029, SHA-256 40d09d7e3ee369b84c7fb47cb76e773c54f2614e24d72fbcbf38a3821f67f86b.
+https://download.visualstudio.microsoft.com/download/pr/aad09a18-fd5d-45d3-91e5-9fc87e932d9f/40d09d7e3ee369b84c7fb47cb76e773c54f2614e24d72fbcbf38a3821f67f86b/Microsoft.VC.14.52.CRT.Redist.X64.base.vsix
+Only Contents/VC/Redist/MSVC/14.52.37025/x64/Microsoft.VC145.CRT/ entries
+listed in the manifest were used. No debug, OneCore, System32 or SDK binaries.
+
+Distributors: permission to distribute these unmodified files WITH your program
+is subject to having a valid qualifying Visual Studio license and meeting its
+Distributable Code requirements. Possession of this ZIP, access to Microsoft's
+CDN, or the end-user runtime license alone is not a distribution grant.
+Official Distributable Code list (Visual C++ Runtime):
+https://learn.microsoft.com/en-us/visualstudio/releases/2026/redistribution
+Applicable Visual Studio license terms: https://aka.ms/VisualStudioLicenses

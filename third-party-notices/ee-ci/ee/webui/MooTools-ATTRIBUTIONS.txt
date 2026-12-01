@@ -1,0 +1,13 @@
+src/webui/www/private/scripts/lib/MooTools-Core-1.6.0-compat-compressed.js
+
+/* MooTools: the javascript framework. license: MIT-style license. copyright: Copyright (c) 2006-2021 [Valerio Proietti](https://mootools.net/).*/ 
+/*!
+Web Build: https://mootools.net/core/builder/d46055c910fae7895431e5908a0dcfa2
+*/
+
+src/webui/www/private/scripts/lib/MooTools-More-1.6.0-compat-compressed.js
+
+/* MooTools: the javascript framework. license: MIT-style license. copyright: Copyright (c) 2006-2021 [Valerio Proietti](https://mootools.net/).*/ 
+/*!
+Web Build: https://mootools.net/more/builder/4a942dd7b101673d08324410b2404571
+*/

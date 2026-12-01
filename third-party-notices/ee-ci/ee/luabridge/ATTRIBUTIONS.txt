@@ -1,0 +1,174 @@
+Source directory: src/base/3rdparty/luabridge/LuaBridge/
+
+Any.h
+MultiMap.h
+Span.h
+UnorderedMultiMap.h
+UnorderedSet.h
+Variant.h
+detail/Converter.h
+detail/Coroutine.h
+
+// https://github.com/kunitoki/LuaBridge3
+// Copyright 2026, kunitoki
+// SPDX-License-Identifier: MIT
+
+Array.h
+List.h
+
+// https://github.com/kunitoki/LuaBridge3
+// Copyright 2020, kunitoki
+// Copyright 2020, Dmitry Tarakanov
+// SPDX-License-Identifier: MIT
+
+Deque.h
+ForwardList.h
+
+// https://github.com/kunitoki/LuaBridge3
+// Copyright 2026, kunitoki
+// Copyright 2020, Dmitry Tarakanov
+// SPDX-License-Identifier: MIT
+
+Dump.h
+detail/Namespace.h
+detail/Stack.h
+
+// https://github.com/kunitoki/LuaBridge3
+// Copyright 2020, kunitoki
+// Copyright 2019, Dmitry Tarakanov
+// Copyright 2012, Vinnie Falco <vinnie.falco@gmail.com>
+// Copyright 2007, Nathan Reed
+// SPDX-License-Identifier: MIT
+
+FlatMap.h
+FlatSet.h
+Set.h
+StdExpected.h
+
+// https://github.com/kunitoki/LuaBridge3
+// Copyright 2020, kunitoki
+// SPDX-License-Identifier: MIT
+
+LuaBridge.h
+
+// https://github.com/kunitoki/LuaBridge3
+// Copyright 2020, kunitoki
+// Copyright 2020, Dmitry Tarakanov
+// Copyright 2012, Vinnie Falco <vinnie.falco@gmail.com>
+// Copyright 2007, Nathan Reed
+// SPDX-License-Identifier: MIT
+
+Map.h
+Vector.h
+
+// https://github.com/kunitoki/LuaBridge3
+// Copyright 2020, kunitoki
+// Copyright 2018, Dmitry Tarakanov
+// SPDX-License-Identifier: MIT
+
+UnorderedMap.h
+
+// https://github.com/kunitoki/LuaBridge3
+// Copyright 2020, kunitoki
+// Copyright 2019, Dmitry Tarakanov
+// SPDX-License-Identifier: MIT
+
+detail/CFunctions.h
+detail/TypeTraits.h
+detail/Userdata.h
+
+// https://github.com/kunitoki/LuaBridge3
+// Copyright 2020, kunitoki
+// Copyright 2019, Dmitry Tarakanov
+// Copyright 2012, Vinnie Falco <vinnie.falco@gmail.com>
+// SPDX-License-Identifier: MIT
+
+detail/ClassInfo.h
+
+// https://github.com/kunitoki/LuaBridge3
+// Copyright 2020, kunitoki
+// Copyright 2020, Dmitry Tarakanov
+// Copyright 2012, Vinnie Falco <vinnie.falco@gmail.com>
+// SPDX-License-Identifier: MIT
+
+detail/Config.h
+
+// https://github.com/kunitoki/LuaBridge3
+// Copyright 2020, kunitoki
+// Copyright 2020, Dmitry Tarakanov
+// Copyright 2019, George Tokmaji
+// SPDX-License-Identifier: MIT
+
+detail/Enum.h
+detail/FlagSet.h
+detail/Globals.h
+detail/Options.h
+
+// https://github.com/kunitoki/LuaBridge3
+// Copyright 2023, kunitoki
+// SPDX-License-Identifier: MIT
+
+detail/Errors.h
+detail/Invoke.h
+
+// https://github.com/kunitoki/LuaBridge3
+// Copyright 2021, kunitoki
+// SPDX-License-Identifier: MIT
+
+detail/Expected.h
+detail/Result.h
+
+// https://github.com/kunitoki/LuaBridge3
+// Copyright 2022, kunitoki
+// SPDX-License-Identifier: MIT
+
+detail/FuncTraits.h
+detail/Overload.h
+
+// https://github.com/kunitoki/LuaBridge3
+// Copyright 2020, kunitoki
+// Copyright 2020, Dmitry Tarakanov
+// Copyright 2019, George Tokmaji
+// Copyright 2012, Vinnie Falco <vinnie.falco@gmail.com>
+// SPDX-License-Identifier: MIT
+
+detail/Iterator.h
+
+// https://github.com/kunitoki/LuaBridge3
+// Copyright 2020, kunitoki
+// Copyright 2018, Dmitry Tarakanov
+// Copyright 2012, Vinnie Falco <vinnie.falco@gmail.com>
+// SPDX-License-Identifier: MIT
+
+detail/LuaException.h
+
+// https://github.com/kunitoki/LuaBridge3
+// Copyright 2021, kunitoki
+// Copyright 2012, Vinnie Falco <vinnie.falco@gmail.com>
+// Copyright 2008, Nigel Atkinson <suprapilot+LuaCode@gmail.com>
+// SPDX-License-Identifier: MIT
+
+detail/LuaHelpers.h
+
+// https://github.com/kunitoki/LuaBridge3
+// Copyright 2020, kunitoki
+// Copyright 2012, Vinnie Falco <vinnie.falco@gmail.com>
+// Copyright 2007, Nathan Reed
+// SPDX-License-Identifier: MIT
+
+detail/LuaRef.h
+
+// https://github.com/kunitoki/LuaBridge3
+// Copyright 2020, kunitoki
+// Copyright 2019, George Tokmaji
+// Copyright 2018, Dmitry Tarakanov
+// Copyright 2012, Vinnie Falco <vinnie.falco@gmail.com>
+// Copyright 2008, Nigel Atkinson <suprapilot+LuaCode@gmail.com>
+// SPDX-License-Identifier: MIT
+
+detail/ScopeGuard.h
+
+// https://github.com/kunitoki/LuaBridge3
+// Copyright 2021, kunitoki
+// Copyright 2012, Vinnie Falco <vinnie.falco@gmail.com>
+// SPDX-License-Identifier: MIT

@@ -1,0 +1,12 @@
+VIctory-AISpeede 图形启动器 / VIctory Launcher
+Copyright (C) 烨染霜华
+SPDX-License-Identifier: GPL-3.0-only
+
+原作者 / Original author: 烨染霜华
+转译器项目: https://github.com/zhaibingye/VIctory-AISpeede
+
+本启动器原创代码以 GNU General Public License version 3 发布；许可全文见 LICENSE。
+依照 GPLv3 第 4、5 条和第 7(b) 条，重新分发及二次开发时须保留本版权与原作者署名声明，
+并明确标注修改及日期。允许在保留原署名的同时署上后续贡献者的姓名。
+本软件不提供担保。转译器及第三方组件各自的版权、许可与署名不被本声明取代。
+收款码用于向原作者自愿捐赠，不在代码的 GPL 授权范围内。游戏文件不包含在启动器中。

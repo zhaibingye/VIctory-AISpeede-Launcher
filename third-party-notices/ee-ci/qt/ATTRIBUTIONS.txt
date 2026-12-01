@@ -1,0 +1,361 @@
+D3D12 Memory Allocator — f128d39b7a95b4235bd228d231646278dc6c24b2
+  Source: qtbase/src/3rdparty/D3D12MemoryAllocator/qt_attribution.json (d3d12memoryallocator)
+  Terms: MIT
+Copyright (c) 2019-2022 Advanced Micro Devices, Inc. All rights reserved.
+  Original documents: upstream/qtbase/src/3rdparty/D3D12MemoryAllocator/LICENSE.txt
+
+Vulkan Memory Allocator — 3.2.1
+  Source: qtbase/src/3rdparty/VulkanMemoryAllocator/qt_attribution.json (vulkanmemoryallocator)
+  Terms: MIT
+Copyright (c) 2017-2025 Advanced Micro Devices, Inc. All rights reserved.
+  Original documents: upstream/qtbase/src/3rdparty/VulkanMemoryAllocator/LICENSE.txt
+
+BLAKE2 (reference implementation) — ed1974ea83433eba7b2d95c5dcd9ac33cb847913
+  Source: qtbase/src/3rdparty/blake2/qt_attribution.json (blake2)
+  Terms: CC0-1.0 OR Apache-2.0
+Copyright 2012, Samuel Neves <sneves@dei.uc.pt>
+  Original documents: upstream/qtbase/src/3rdparty/blake2/COPYING
+
+Efficient Binary-Decimal and Decimal-Binary Conversion Routines for IEEE Doubles — 3.4.0
+  Source: qtbase/src/3rdparty/double-conversion/qt_attribution.json (doubleconversion)
+  Terms: BSD-3-Clause
+Copyright 2006-2012, the V8 project authors
+  Original documents: upstream/qtbase/src/3rdparty/double-conversion/LICENSE
+
+Easing Equations by Robert Penner
+  Source: qtbase/src/3rdparty/easing/qt_attribution.json (easing)
+  Terms: BSD-3-Clause
+Copyright (c) 2001 Robert Penner
+  Original documents: upstream/qtbase/src/3rdparty/easing/LICENSE
+
+Emoji Segmenter — 0.4.0
+  Source: qtbase/src/3rdparty/emoji-segmenter/qt_attribution.json (emoji-segmenter)
+  Terms: Apache-2.0
+Copyright 2019 Google LLC
+  License texts: LICENSES/Apache-2.0.txt
+
+Freetype 2 — 2.14.3
+  Source: qtbase/src/3rdparty/freetype/qt_attribution.json (freetype)
+  Terms: FTL OR GPL-2.0-only
+Copyright (c) 2007-2014 Adobe Systems Incorporated
+Copyright (c) 2004-2026 Albert Chin-A-Young
+Copyright (c) 2018-2026 Armin Hasitzka, David Turner, Robert Wilhelm, and Werner Lemberg
+Copyright (c) 2000 Computing Research Labs, New Mexico State University
+Copyright (c) 1996-2026 David Turner, Robert Wilhelm, Dominik Röttsches, and Werner Lemberg
+Copyright (c) 2004-2026 David Turner, Robert Wilhelm, Werner Lemberg and George Williams
+Copyright (c) 2022-2026 David Turner, Robert Wilhelm, Werner Lemberg, and Moazin Khatti
+Copyright (c) 2008-2026 David Turner, Robert Wilhelm, Werner Lemberg, and suzuki toshiya
+Copyright (c) 2003-2026 David Turner, Robert Wilhelm, and Werner Lemberg
+Copyright (c) 2005-2026 David Turner
+Copyright (c) 2007-2026 Derek Clegg and Michael Toftdal
+Copyright (c) 2007 Dmitry Timoshkov for Codeweavers
+Copyright (c) 2001-2015 Francesco Zappa Nardelli
+Copyright (c) 2005, 2007, 2008, 2013 George Williams
+Copyright (c) 2013-2026 Google, Inc. Google Author(s) Behdad Esfahbod and Stuart Gill
+Copyright (c) 2013-2022 Google, Inc.
+Copyright (c) 2003 Huw D M Davies for Codeweavers
+Copyright (c) 2010-2026 Joel Klinghed
+Copyright (c) 1996-2026 Just van Rossum, David Turner, Robert Wilhelm, and Werner Lemberg
+Copyright (c) 2003-2026 Masatake YAMATO and Redhat K.K.
+Copyright (c) 2004-2026 Masatake YAMATO, Redhat K.K, David Turner, Robert Wilhelm, and Werner Lemberg
+Copyright (c) 2019-2026 Nikhil Ramakrishnan, David Turner, Robert Wilhelm, and Werner Lemberg
+Copyright (c) 2009-2026 Oran Agra and Mickey Gabel
+Copyright (c) 2007-2026 Rahul Bhalerao <rahul.bhalerao@redhat.com>
+Copyright (c) 2002-2026 Roberto Alameda
+Copyright (c) 2015-2026 Werner Lemberg
+Copyright (c) 2004-2026 suzuki toshiya, Masatake YAMATO, Red Hat K.K., David Turner, Robert Wilhelm, and Werner Lemberg
+Copyright (c) 2019 nyorain
+Copyright (c) 2022-2026 David Turner, Robert Wilhelm, Werner Lemberg, George Williams, and Dominik Röttsches
+Copyright (C) 2009, 2023  Red Hat, Inc.
+  Original documents: upstream/qtbase/src/3rdparty/freetype/LICENSE.txt, upstream/qtbase/src/3rdparty/freetype/docs/FTL.TXT
+
+Freetype 2 - zlib
+  Source: qtbase/src/3rdparty/freetype/qt_attribution.json (freetype-zlib)
+  Terms: Zlib
+Copyright (C) 1995-2024 Jean-loup Gailly and Mark Adler
+  Original documents: upstream/qtbase/src/3rdparty/freetype/ZLIB-LICENSE.txt
+
+Freetype 2 - Bitmap Distribution Format (BDF) support
+  Source: qtbase/src/3rdparty/freetype/qt_attribution.json (freetype-bdf)
+  Terms: MIT
+Copyright (c) 2000 Computing Research Labs, New Mexico State University
+Copyright (c) 2001-2014 Francesco Zappa Nardelli
+  Original documents: upstream/qtbase/src/3rdparty/freetype/BDF-LICENSE.txt
+
+Freetype 2 - Portable Compiled Format (PCF) support
+  Source: qtbase/src/3rdparty/freetype/qt_attribution.json (freetype-pcf)
+  Terms: MIT AND MIT-open-group
+Copyright (c) 2001, 2012 David Turner, Robert Wilhelm, and Werner Lemberg
+Copyright (c) 2000-2014 Francesco Zappa Nardelli
+Copyright (c) 1990, 1994, 1998 The Open Group
+  Original documents: upstream/qtbase/src/3rdparty/freetype/PCF-LICENSE.txt
+
+HarfBuzz-NG — 13.2.1
+  Source: qtbase/src/3rdparty/harfbuzz-ng/qt_attribution.json (harfbuzz-ng)
+  Terms: MIT
+Copyright © 2010-2022  Google, Inc.
+Copyright © 2015-2020  Ebrahim Byagowi
+Copyright © 2019,2020  Facebook, Inc.
+Copyright © 2012,2015  Mozilla Foundation
+Copyright © 2011  Codethink Limited
+Copyright © 2008,2010  Nokia Corporation and/or its subsidiary(-ies)
+Copyright © 2009  Keith Stribley
+Copyright © 2011  Martin Hosken and SIL International
+Copyright © 2007  Chris Wilson
+Copyright © 2005,2006,2020,2021,2022,2023  Behdad Esfahbod
+Copyright © 2004,2007,2008,2009,2010,2013,2021,2022,2023  Red Hat, Inc.
+Copyright © 1998-2005  David Turner and Werner Lemberg
+Copyright © 2016  Igalia S.L.
+Copyright © 2022  Matthias Clasen
+Copyright © 2018,2021  Khaled Hosny
+Copyright © 2018,2019,2020  Adobe, Inc
+Copyright © 2013-2015  Alexei Podtelezhnikov
+  Original documents: upstream/qtbase/src/3rdparty/harfbuzz-ng/COPYING
+
+sRGB color profile icc file
+  Source: qtbase/src/3rdparty/icc/qt_attribution.json (icc-srgb-color-profile)
+  Terms: LicenseRef-ICC-License
+Copyright International Color Consortium, 2015
+  Original documents: upstream/qtbase/src/3rdparty/icc/LICENSE.txt
+
+LibJPEG-turbo — 3.1.4
+  Source: qtbase/src/3rdparty/libjpeg/qt_attribution.json (libjpeg)
+  Terms: IJG AND BSD-3-Clause
+  Original documents: upstream/qtbase/src/3rdparty/libjpeg/LICENSE, upstream/qtbase/src/3rdparty/libjpeg/ijg-license.txt, upstream/qtbase/src/3rdparty/libjpeg/COPYRIGHT.txt, upstream/qtbase/src/3rdparty/libjpeg/README.ijg
+
+LibPNG — 1.6.56
+  Source: qtbase/src/3rdparty/libpng/qt_attribution.json (libpng)
+  Terms: Libpng AND libpng-2.0
+Copyright (c) 1995-2026 The PNG Reference Library Authors
+Copyright (c) 2000-2026 Cosmin Truta
+Copyright (c) 1998-2018 Glenn Randers-Pehrson
+Copyright (c) 1996-1997 Andreas Dilger
+Copyright (c) 1995-1996 Guy Eric Schalnat, Group 42, Inc.
+Copyright (c) 2000-2017 Simon-Pierre Cadieux
+Copyright (c) 2000-2017 Eric S. Raymond
+Copyright (c) 2000-2017 Mans Rullgard
+Copyright (c) 2000-2017 Gilles Vollant
+Copyright (c) 2000-2017 James Yu
+Copyright (c) 2000-2017 Mandar Sahastrabuddhe
+Copyright (c) 1998-2000 Tom Lane
+Copyright (c) 1998-2000 Willem van Schaik
+Copyright (c) 1996-1997 John Bowler
+Copyright (c) 1996-1997 Kevin Bracey
+Copyright (c) 1996-1997 Sam Bushell
+Copyright (c) 1996-1997 Magnus Holmgren
+Copyright (c) 1996-1997 Greg Roelofs
+Copyright (c) 1996-1997 Tom Tanner
+Copyright (c) 1995-1996 Dave Martindale
+Copyright (c) 1995-1996 Paul Schmidt
+Copyright (c) 1995-1996 Tim Wegner
+  Original documents: upstream/qtbase/src/3rdparty/libpng/LICENSE
+
+The Public Suffix List — 2026-01-16_13-11-47_UTC
+  Source: qtbase/src/3rdparty/libpsl/qt_attribution.json (psl-data)
+  Terms: MPL-2.0
+The list was originally provided by Jo Hermans <jo.hermans@gmail.com>.
+It is now maintained on github (https://github.com/publicsuffix/list).
+  Original documents: upstream/qtbase/src/3rdparty/libpsl/PSL-LICENSE.txt
+
+libpsl - C library to handle the Public Suffix List — 664f3dc85259ec65e30248a61fa1c45b7b0e4c3f
+  Source: qtbase/src/3rdparty/libpsl/qt_attribution.json (libpsl)
+  Terms: BSD-3-Clause
+Copyright 2014-2016 The Chromium Authors. All rights reserved.
+  Original documents: upstream/qtbase/src/3rdparty/libpsl/src/LICENSE.chromium
+
+MD4
+  Source: qtbase/src/3rdparty/md4/qt_attribution.json (md4)
+  Terms: CC0-1.0
+Written by Alexander Peslyak - better known as Solar Designer <solar@openwall.com> - in 2001, and placed in the public domain. There's absolutely no warranty.
+  License texts: LICENSES/CC0-1.0.txt
+
+MD4C — 0.5.2
+  Source: qtbase/src/3rdparty/md4c/qt_attribution.json (md4c)
+  Terms: MIT
+Copyright © 2016-2024 Martin Mitáš
+  Original documents: upstream/qtbase/src/3rdparty/md4c/LICENSE.md
+
+MD5
+  Source: qtbase/src/3rdparty/md5/qt_attribution.json (md5)
+  Terms: CC0-1.0
+Written by Colin Plumb in 1993, no copyright is claimed. Ian Jackson <ian@chiark.greenend.org.uk>.
+  License texts: LICENSES/CC0-1.0.txt
+
+PCRE2 — 10.47
+  Source: qtbase/src/3rdparty/pcre2/qt_attribution.json (pcre2)
+  Terms: LicenseRef-BSD-3-Clause-with-PCRE2-Binary-Like-Packages-Exception
+Copyright (c) 1997-2007 University of Cambridge
+Copyright (c) 2007-2024 Philip Hazel
+Copyright (c) 2010-2024 Zoltan Herczeg
+  Original documents: upstream/qtbase/src/3rdparty/pcre2/LICENCE.md
+
+PCRE2 - Stack-less Just-In-Time Compiler — 10.47
+  Source: qtbase/src/3rdparty/pcre2/qt_attribution.json (pcre2-sljit)
+  Terms: BSD-2-Clause
+Copyright Zoltan Herczeg
+  Original documents: upstream/qtbase/src/3rdparty/pcre2/LICENSE-SLJIT
+
+Pixman — 0.17.12
+  Source: qtbase/src/3rdparty/pixman/qt_attribution.json (pixman)
+  Terms: MIT
+Copyright © 2009 Nokia Corporation
+  Original documents: upstream/qtbase/src/3rdparty/pixman/LICENSE
+
+Secure Hash Algorithms SHA-384 and SHA-512
+  Source: qtbase/src/3rdparty/rfc6234/qt_attribution.json (rfc6234)
+  Terms: BSD-3-Clause
+Copyright (c) 2011 IETF Trust and the persons identified as authors of the code.
+  Original documents: upstream/qtbase/src/3rdparty/rfc6234/LICENSE
+
+Secure Hash Algorithm SHA-1
+  Source: qtbase/src/3rdparty/sha1/qt_attribution.json (sha1)
+  Terms: LicenseRef-SHA1-Public-Domain
+Copyright (C) Dominik Reichl <dominik.reichl@t-online.de>
+Copyright (C) 2016 The Qt Company Ltd
+  License texts: LICENSES/LicenseRef-SHA1-Public-Domain.txt
+
+Secure Hash Algorithm SHA-3 - brg_endian — 1.0.0
+  Source: qtbase/src/3rdparty/sha3/qt_attribution.json (sha3_endian)
+  Terms: BSD-2-Clause
+Copyright (c) 1998-2013, Brian Gladman, Worcester, UK. All rights reserved.
+  Original documents: upstream/qtbase/src/3rdparty/sha3/BRG_ENDIAN_LICENSE
+
+Secure Hash Algorithm SHA-3 - Keccak — 3.2
+  Source: qtbase/src/3rdparty/sha3/qt_attribution.json (sha3_keccak)
+  Terms: CC0-1.0
+Guido Bertoni, Joan Daemen, Michaël Peeters and Gilles Van Assche.
+To the extent possible under law, the implementers have waived all copyright
+and related or neighboring rights to the source code in this file.
+  Original documents: upstream/qtbase/src/3rdparty/sha3/CC0_LICENSE
+
+SipHash Algorithm
+  Source: qtbase/src/3rdparty/siphash/qt_attribution.json (siphash)
+  Terms: CC0-1.0
+Copyright (C) 2012-2014 Jean-Philippe Aumasson
+Copyright (C) 2012-2014 Daniel J. Bernstein <djb@cr.yp.to>
+Copyright (C) 2016 Intel Corporation
+  License texts: LICENSES/CC0-1.0.txt
+
+SQLite — 3.51.3
+  Source: qtbase/src/3rdparty/sqlite/qt_attribution.json (sqlite)
+  Terms: blessing
+The authors disclaim copyright to the source code. However, a license can be obtained if needed.
+  License texts: LICENSES/blessing.txt
+
+TinyCBOR — 7.0
+  Source: qtbase/src/3rdparty/tinycbor/qt_attribution.json (tinycbor)
+  Terms: MIT
+Copyright (C) 2015-2025 Intel Corporation
+  Original documents: upstream/qtbase/src/3rdparty/tinycbor/LICENSE
+
+Wintab API
+  Source: qtbase/src/3rdparty/wintab/qt_attribution.json (wintab)
+  Terms: LicenseRef-Lcs-Telegraphics
+Copyright 1991-1998 by LCS/Telegraphics.
+  License texts: LICENSES/LicenseRef-Lcs-Telegraphics.txt
+
+Data Compression Library (zlib) — 1.3.2
+  Source: qtbase/src/3rdparty/zlib/qt_attribution.json (zlib)
+  Terms: Zlib
+(C) 1995-2026 Jean-loup Gailly and Mark Adler
+  Original documents: upstream/qtbase/src/3rdparty/zlib/LICENSE
+
+tl::expected — 41d3e1f48d682992a2230b2a715bca38b848b269
+  Source: qtbase/src/corelib/global/qt_attribution.json (tlexpected)
+  Terms: CC0-1.0
+To the extent possible under law, Sy Brand has waived all copyright and related or neighboring rights to the expected library. This work is published from: United Kingdom.
+  License texts: LICENSES/CC0-1.0.txt
+
+Apache Tika MimeType Definitions — 408c26e1e03e018a623e732dff6fb047a2fb8e19
+  Source: qtbase/src/corelib/mimetypes/3rdparty/qt_attribution.json (tika-mimetypes)
+  Terms: Apache-2.0
+Copyright 2026 The Apache Software Foundation
+  License texts: LICENSES/Apache-2.0.txt
+
+Unicode Character Database (UCD) — 36
+  Source: qtbase/src/corelib/text/qt_attribution.json (unicode-character-database)
+  Terms: Unicode-3.0
+Copyright (C) 1991-2025 Unicode, Inc.
+  License texts: LICENSES/Unicode-3.0.txt
+
+Unicode Common Locale Data Repository (CLDR) — v48.1
+  Source: qtbase/src/corelib/text/qt_attribution.json (unicode-cldr)
+  Terms: Unicode-3.0
+Copyright (C) 2004-2025 Unicode, Inc.
+  License texts: LICENSES/Unicode-3.0.txt
+
+OpenGL Headers — Revision 27684
+  Source: qtbase/src/gui/opengl/qt_attribution.json (opengl-headers)
+  Terms: MIT
+Copyright (c) 2013-2014 The Khronos Group Inc.
+  Original documents: upstream/qtbase/src/gui/opengl/LICENSE.KHRONOS.txt
+
+OpenGL ES 2 Headers — Revision 27673
+  Source: qtbase/src/gui/opengl/qt_attribution.json (opengl-es2-headers)
+  Terms: MIT
+Copyright (c) 2013-2014 The Khronos Group Inc.
+  Original documents: upstream/qtbase/src/gui/opengl/LICENSE.KHRONOS.txt
+
+Anti-aliasing rasterizer from FreeType 2
+  Source: qtbase/src/gui/painting/qt_attribution.json (grayraster)
+  Terms: FTL OR GPL-2.0-only
+Copyright 2000-2016 by David Turner, Robert Wilhelm, and Werner Lemberg.
+  Original documents: upstream/qtbase/src/3rdparty/freetype/LICENSE.txt
+
+Smooth Scaling Algorithm
+  Source: qtbase/src/gui/painting/qt_attribution.json (smooth-scaling-algorithm)
+  Terms: BSD-2-Clause AND Imlib2
+Copyright (C) 2004, 2005 Daniel M. Duley.
+(C) Carsten Haitzler and various contributors.
+(C) Willem Monsuwe <willem@stack.nl>
+  Original documents: upstream/qtbase/src/gui/painting/LICENSE.QIMAGETRANSFORM.txt
+
+X Server helper
+  Source: qtbase/src/gui/painting/qt_attribution.json (xserverhelper)
+  Terms: X11 AND HPND
+Copyright (c) 1987, 1988 X Consortium
+Copyright 1987, 1988 by Digital Equipment Corporation, Maynard, Massachusetts.
+  Original documents: upstream/qtbase/src/gui/painting/LICENSE.XCONSORTIUM.txt
+
+Mipmap generator for D3D12 — 0aa79bad78992da0b6a8279ddb9002c1753cb849
+  Source: qtbase/src/gui/rhi/qt_attribution.json (rhi-miniengine-d3d12-mipmap)
+  Terms: MIT
+Copyright (c) 2015 Microsoft
+  Original documents: upstream/qtbase/src/gui/rhi/LICENSE.MiniEngine.txt
+
+Adobe Glyph List For New Fonts — 1.7
+  Source: qtbase/src/gui/text/qt_attribution.json (aglfn)
+  Terms: BSD-3-Clause
+Copyright 2002, 2003, 2005, 2006, 2008, 2010, 2015 Adobe Systems
+  Original documents: upstream/qtbase/src/gui/text/LICENSE.AGLFN.txt
+
+Vulkan API Registry — 1.4.308
+  Source: qtbase/src/gui/vulkan/qt_attribution.json (vulkan-xml-spec)
+  Terms: Apache-2.0 OR MIT
+Copyright (c) 2015-2025 The Khronos Group Inc.
+  Original documents: upstream/qtbase/src/gui/vulkan/LICENSE.txt
+
+WebGradients
+  Source: qtbase/util/gradientgen/qt_attribution.json (webgradients)
+  Terms: MIT
+Copyright (c) 2017 itmeo
+  Original documents: upstream/qtbase/util/gradientgen/LICENSE.WEBGRADIENTS.txt
+
+TIFF Software Distribution (libtiff) — 4.7.1
+  Source: qtimageformats/src/3rdparty/libtiff/qt_attribution.json (libtiff)
+  Terms: libtiff
+Copyright (c) 1988-1997 Sam Leffler
+Copyright (c) 1991-1997 Silicon Graphics, Inc.
+  Original documents: upstream/qtimageformats/src/3rdparty/libtiff/COPYRIGHT
+
+WebP (libwebp) — 1.6.0
+  Source: qtimageformats/src/3rdparty/libwebp/qt_attribution.json (libwebp)
+  Terms: BSD-3-Clause
+Copyright (c) 2010, Google Inc. All rights reserved.
+  Original documents: upstream/qtimageformats/src/3rdparty/libwebp/COPYING, upstream/qtimageformats/src/3rdparty/libwebp/PATENTS
+
+XSVG
+  Source: qtsvg/src/svg/qt_attribution.json (xsvg)
+  Terms: HPND-sell-variant
+Copyright 2002 USC/Information Sciences Institute
+  Original documents: upstream/qtsvg/src/svg/LICENSE.XSVG.txt

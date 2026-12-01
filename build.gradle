@@ -1,0 +1,84 @@
+plugins {
+    id 'org.jetbrains.kotlin.jvm' version '2.2.21'
+    id 'org.jetbrains.kotlin.plugin.compose' version '2.2.21'
+    id 'application'
+}
+
+version = '1.0.0'
+
+kotlin { jvmToolchain(17) }
+application { mainClass = 'launcher.MainKt' }
+
+dependencies {
+    // Use an explicit OS/architecture, never currentOs: the image is Windows x64.
+    implementation('org.jetbrains.compose.desktop:desktop-jvm-windows-x64:1.9.1') {
+        exclude group: 'org.jetbrains.compose.material', module: 'material'
+        exclude group: 'org.jetbrains.compose.material', module: 'material-desktop'
+    }
+    implementation 'org.jetbrains.compose.material3:material3-desktop:1.9.0'
+    // Main dispatcher for AndroidX lifecycles on the AWT event thread.
+    runtimeOnly 'org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.8.1'
+    implementation 'com.google.code.gson:gson:2.11.0'
+    implementation 'net.lingala.zip4j:zip4j:2.11.5'
+    testImplementation 'org.jetbrains.kotlin:kotlin-test-junit5:2.2.21'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.10.3'
+}
+
+test { useJUnitPlatform() }
+
+// jpackage input: just the launcher and its runtime dependencies. Use the
+// manifest Class-Path as well, so java -jar works in this input directory.
+tasks.named('jar', Jar) {
+    archiveFileName = 'launcher.jar'
+    def classPath = providers.provider {
+        configurations.runtimeClasspath.files.collect { it.name }.sort().join(' ')
+    }
+    inputs.property('manifestClassPath', classPath)
+    manifest.attributes('Main-Class': application.mainClass.get())
+    doFirst { manifest.attributes('Class-Path': classPath.get()) }
+}
+tasks.register('stageJars', Sync) {
+    duplicatesStrategy = DuplicatesStrategy.FAIL
+    from tasks.jar
+    from configurations.runtimeClasspath
+    into layout.buildDirectory.dir('package-input')
+}
+
+// Static package preflight. Never run the launcher, its helpers, or the GPU/game to test a build.
+tasks.register('verifyPackageInput') {
+    dependsOn tasks.stageJars
+    doLast {
+        def dir = layout.buildDirectory.dir('package-input').get().asFile
+        def criticalEntries = [
+            'launcher.jar': ['launcher/MainKt.class', 'tracker.txt', 'ee-ci-runtime.sha256', 'graphics/repair-display.ps1',
+                             'donate/wx.png', 'donate/zfb.jpg', 'icons/launcher.svg'],
+            'ui-desktop-1.9.1.jar': ['androidx/compose/ui/window/Window_desktopKt.class'],
+            'material3-desktop-1.9.0.jar': ['androidx/compose/material3/MaterialThemeKt.class'],
+            'skiko-awt-0.9.22.2.jar': ['org/jetbrains/skia/FontMgr.class'],
+            'skiko-awt-runtime-windows-x64-0.9.22.2.jar': [
+                'skiko-windows-x64.dll', 'skiko-windows-x64.dll.sha256', 'icudtl.dat'
+            ]
+        ]
+        criticalEntries.each { jarName, paths ->
+            new java.util.zip.ZipFile(new File(dir, jarName)).withCloseable { zip ->
+                paths.each { path ->
+                    if (!(zip.getEntry(path)?.size > 0)) {
+                        throw new GradleException("Missing or empty ${jarName}!/${path}")
+                    }
+                }
+            }
+        }
+        new java.util.jar.JarFile(new File(dir, 'launcher.jar')).withCloseable { jar ->
+            fileTree('src/main/resources').visit { item ->
+                if (!item.directory && jar.getEntry(item.relativePath.pathString) == null) {
+                    throw new GradleException("Resource omitted from launcher.jar: ${item.relativePath}")
+                }
+            }
+            def cp = jar.manifest.mainAttributes.getValue('Class-Path').tokenize()
+            def resolved = configurations.runtimeClasspath.files.collect { it.name }.sort()
+            if (cp.sort() != resolved || !cp.every { new File(dir, it).isFile() }) {
+                throw new GradleException('Incomplete staged runtime class path')
+            }
+        }
+    }
+}

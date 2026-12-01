@@ -1,0 +1,8 @@
+src/webui/www/private/scripts/lib/clipboard-copy.js
+
+/*! clipboard-copy. MIT License. Feross Aboukhadijeh <https://feross.org/opensource> */
+
+src/webui/www/private/scripts/lib/vanillaSelectBox.js
+
+Copyright (C) Philippe Meyer 2019-2021
+Distributed under the MIT License

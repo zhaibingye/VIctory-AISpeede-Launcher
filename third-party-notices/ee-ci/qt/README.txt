@@ -1,0 +1,12 @@
+Qt 6.10.3 — Windows x64 shared libraries and plugins
+
+Copyright (C) The Qt Company Ltd. and other contributors.
+The EE runtime uses unmodified Qt Base, Qt SVG and Qt Image Formats libraries/plugins. Qt Tools was used by the build and is not a deployed DLL. The shipped Qt libraries have open-source license options including GNU LGPL version 3; see LICENSES/LGPL-3.0-only.txt and LICENSES/GPL-3.0-only.txt (LGPLv3 incorporates GPLv3). Qt's per-file alternative terms remain as recorded upstream. This notice does not offer a commercial Qt license or change any third-party terms.
+
+This software is based in part on the work of the Independent JPEG Group.
+Portions of this software are based in part on the work of the FreeType Project (www.freetype.org).
+
+ATTRIBUTIONS.txt lists third-party projects, copyright holders, applicable terms and paths to original text. LICENSES/ contains the relevant upstream SPDX license texts. upstream/ preserves project-specific copyright, license, patent and acknowledgement files taken from the same source version as the binaries. For MPL-covered Public Suffix List data, the actual corresponding source is in the accompanying qtbase-everywhere-src-6.10.3.tar.xz (src/3rdparty/libpsl). Other Qt vendored licenses and file headers remain in the complete source archives.
+
+The accompanying Qt source component index and files are under qt/ in the EE dependency source materials; see README.md, RUNTIME.tsv, SOURCES.tsv and VENDORED.tsv there. Originals: https://download.qt.io/archive/qt/6.10/6.10.3/submodules/
+EE uses shared Qt, not a static Qt link. To debug with an ABI-compatible modified Qt, close EE and work in a separate copy of the EE application directory with qt.conf, the DLLs and plugin subdirectories; replace the relevant files and start that copy of qbittorrent.exe directly. No publisher signing key is needed. The stock launcher's private-runtime integrity check will NOT accept substituted files. For launcher integration in your own build, adjust the inventory in src/main/resources/ee-ci-runtime.sha256, its canonical SHA-256 and any changed executable pin in src/main/kotlin/launcher/QbitRuntime.kt, and the matching staging pins/input selection in scripts/public/support/EE-Runtime.ps1; rebuild using the supplied launcher source. The public pins identify the unmodified download, not restrictions on modifying a private build. Nothing in these notices prohibits modifying an open-source component or reverse engineering to debug those modifications.
