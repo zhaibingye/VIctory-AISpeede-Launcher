@@ -30,7 +30,7 @@ class ReleaseTransferTest {
         officialProof = ReleaseProof(releaseHash(archive), "SHA256SUMS", null)
     }
 
-    private class Reply(uri: URI, private val code: Int, private val input: InputStream,
+    private open class Reply(uri: URI, private val code: Int, private val input: InputStream,
                         private val fields: Map<String, String>, val beforeResponse: (Reply) -> Unit = {}) : HttpsURLConnection(uri.toURL()) {
         var closed = false
         override fun getResponseCode(): Int { beforeResponse(this); return code }
@@ -109,6 +109,50 @@ class ReleaseTransferTest {
         }
     }
 
+    @Test fun failedFullBodyConnectionDoesNotDiscardAnExistingPrefix() = fixture { dest, home ->
+        val (_, retained) = pauseAtPrefix(dest, home)
+        var official = 0
+        val ranges = mutableListOf<String?>()
+        val job = ReleaseTransfer(release, dest, home) { uri ->
+            if (uri.host == "gh-proxy.com") Reply(uri, 503, InputStream.nullInputStream(), emptyMap())
+            else if (++official == 1) {
+                object : Reply(uri, 200, InputStream.nullInputStream(), mapOf("ETag" to "\"v2\"", "Content-Length" to archive.size.toString()),
+                    { ranges += it.getRequestProperty("Range") }) {
+                    override fun getInputStream(): InputStream = throw IOException("response body did not open")
+                }
+            } else {
+                check(official == 2)
+                Reply(uri, 206, ByteArrayInputStream(archive, retained.toInt(), archive.size - retained.toInt()), mapOf(
+                    "ETag" to "\"v1\"", "Content-Length" to (archive.size - retained).toString(),
+                    "Content-Range" to "bytes $retained-${archive.lastIndex}/${archive.size}"
+                )) { ranges += it.getRequestProperty("Range") }
+            }
+        }
+        check(Files.readAllBytes(job.run(noMeter) {}).contentEquals(payload))
+        check(ranges == List(2) { "bytes=$retained-" })
+    }
+
+    @Test fun retryReadsAllPagesFromTheNewSourceInsteadOfMixingHistories() {
+        fun release(tag: String, time: String) = """{"id":1,"draft":false,"prerelease":true,"tag_name":"$tag","published_at":"$time",
+            "assets":[{"name":"fixture-win64.zip","state":"uploaded"}]}"""
+        val first = (listOf(release("from-official", "2026-11-01T00:00:00Z")) + List(99) { """{"draft":true}""" })
+            .joinToString(",", "[", "]")
+        val second = "[${release("from-proxy", "2026-12-01T00:00:00Z")}]"
+        val requested = mutableListOf<Pair<String, String>>()
+        val selected = Releases.latest({}, null) { uri ->
+            val page = uri.query.substringAfter("&page=")
+            requested += uri.host to page
+            when (uri.host to page) {
+                "api.github.com" to "1" -> Reply(uri, 200, first.byteInputStream(), emptyMap())
+                "api.github.com" to "2" -> Reply(uri, 503, InputStream.nullInputStream(), emptyMap())
+                "gh-proxy.com" to "1" -> Reply(uri, 200, second.byteInputStream(), emptyMap())
+                else -> error("Unexpected request: $uri")
+            }
+        }
+        check(selected.tag == "from-proxy")
+        check(requested == listOf("api.github.com" to "1", "api.github.com" to "2", "gh-proxy.com" to "1"))
+    }
+
     @Test fun purgePreflightsForeignEntriesAndRefusesAStaleClaim() = fixture { dest, home ->
         val (old, _) = pauseAtPrefix(dest, home)
         val next = ReleaseTransfer(release, dest, home) { throw IOException("synthetic offline") }
@@ -164,6 +208,45 @@ class ReleaseTransferTest {
         check(digest == "e03ae2dec8c0413cd0cf1b3f20914bfe855f575c5a42b3878bda66db5485ba5d")
     }
 
+    @Test fun unidentifiedFutureVersionCanInstallUsingProxyChecksumFile() = fixture { dest, home ->
+        val release = Release("future", true, "fixture-win64.zip")
+        val checksum = "${releaseHash(archive)}  ${release.name}\n".toByteArray()
+        val requests = mutableListOf<Pair<String, String>>()
+        val logs = mutableListOf<String>()
+        val job = ReleaseTransfer(release, dest, home) { uri ->
+            val asset = uri.path.substringAfterLast('/')
+            requests += uri.host to asset
+            when {
+                uri.host != "gh-proxy.com" -> Reply(uri, 503, InputStream.nullInputStream(), emptyMap())
+                asset == "SHA256SUMS.txt" -> Reply(uri, 200, ByteArrayInputStream(checksum), emptyMap())
+                asset == release.name -> Reply(uri, 200, ByteArrayInputStream(archive), emptyMap())
+                else -> error("Unexpected request: $uri")
+            }
+        }
+        check(Files.readAllBytes(job.run(noMeter, logs::add)).contentEquals(payload))
+        check(requests == listOf("api.github.com" to "future", "github.com" to "SHA256SUMS.txt",
+            "github.com" to "SHA256SUMS", "gh-proxy.com" to "SHA256SUMS.txt",
+            "github.com" to release.name, "gh-proxy.com" to release.name))
+        check(logs.any { "gh-proxy.com 提供的校验清单" in it })
+    }
+
+    @Test fun officialManifestHashStillBindsTheProxyResponse() {
+        val release = Release("future", true, "fixture-win64.zip").apply {
+            officialProof = ReleaseProof(null, "SHA256SUMS.txt", releaseHash("official manifest".toByteArray()))
+        }
+        val alternative = "${releaseHash(archive)}  ${release.name}\n".toByteArray()
+        val attempts = mutableListOf<String>()
+        val e = assertFailsWith<ReleaseSourcesExhausted> {
+            Releases.expectedDigest(release, noMeter, {}, { uri ->
+                check(uri.path.endsWith("/SHA256SUMS.txt"))
+                attempts.add(uri.host)
+                Reply(uri, if (uri.host == "github.com") 503 else 200, ByteArrayInputStream(alternative), emptyMap())
+            })
+        }
+        check(attempts == List(6) { if (it % 2 == 0) "github.com" else "gh-proxy.com" })
+        check("Invalid SHA-256" in e.message.orEmpty())
+    }
+
     @Test fun verifyEvenOnMirrorAndStopAfterThreeRounds() = fixture { dest, home ->
         val hosts = mutableListOf<String>()
         val job = ReleaseTransfer(release, dest, home) { uri ->
@@ -209,7 +292,7 @@ class ReleaseTransferTest {
         var requests = 0
         try {
             assertFailsWith<InterruptedIOException> {
-                Releases.officialJson("https://api.github.com/first", { uri ->
+                Releases.releaseJson("https://api.github.com/first", false, { uri ->
                     check(++requests == 1)
                     Reply(uri, 302, ByteArrayInputStream(byteArrayOf()), mapOf("Location" to "/next")) { c ->
                         check(c.readTimeout in 1..4000 && c.connectTimeout in 1..5000)

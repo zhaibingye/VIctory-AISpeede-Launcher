@@ -18,6 +18,7 @@ internal data class DownloadRow(
     val cleanup: TransferStop? = null,
     val parts: Map<SeedPart, PartState> = emptyMap(), val split: Boolean = parts.isNotEmpty(), val dormant: Boolean = false,
     val keepsPartialProgress: Boolean = true, val completion: DownloadCompletion? = null,
+    val sourcesExhausted: Boolean = false,
 ) {
     val installedPath get() = completion?.path
     val working get() = phase in workingPhases
@@ -43,7 +44,7 @@ internal data class DownloadRow(
 
 /** Commands are EDT-only. Workers own all transfer/cleanup I/O; callbacks and observable snapshots are on the EDT. */
 internal class DownloadCenter(val log: (String) -> Unit, val changed: () -> Unit = {}) {
-    private class Attempt(onCommit: (Attempt) -> Unit) {
+    private class Attempt(allowPartialResume: Boolean, onCommit: (Attempt) -> Unit) {
         private val latest = linkedMapOf<String, TransferMeter>()
         private var dirty = false
         @Synchronized private fun offer(meter: TransferMeter) { latest[meter.name] = meter; dirty = true }
@@ -52,7 +53,9 @@ internal class DownloadCenter(val log: (String) -> Unit, val changed: () -> Unit
             dirty = false
             return latest.values.toList()
         }
-        val control = TransferControl(::offer) { onCommit(this) }
+        val control = TransferControl(::offer) { onCommit(this) }.apply {
+            if (!allowPartialResume) restartOnResume()
+        }
     }
 
     // Keep the published path separate from the EDT callback (e.g. saving the selected executable).
@@ -98,9 +101,11 @@ internal class DownloadCenter(val log: (String) -> Unit, val changed: () -> Unit
     }
     private fun flush(slot: Slot): Boolean {
         val parts = parts(slot)
-        val meters = slot.attempt?.drain()
-        if (meters == null && parts == slot.row.parts) return false
-        slot.row = slot.row.copy(meters = meters ?: slot.row.meters, parts = parts)
+        val attempt = slot.attempt
+        val meters = attempt?.drain()
+        val keepsProgress = attempt?.control?.keepsPartialProgress ?: slot.row.keepsPartialProgress
+        if (meters == null && parts == slot.row.parts && keepsProgress == slot.row.keepsPartialProgress) return false
+        slot.row = slot.row.copy(meters = meters ?: slot.row.meters, parts = parts, keepsPartialProgress = keepsProgress)
         return true
     }
     private fun publish() {
@@ -133,14 +138,14 @@ internal class DownloadCenter(val log: (String) -> Unit, val changed: () -> Unit
         edt()
         if (disposed || closing || occupied(kind)) return false
         val slot = Slot(DownloadRow(kind, title, target, DownloadPhase.RUNNING, emptyList(), "正在执行", job != null,
-            split = job is SplitTransfer, keepsPartialProgress = job?.keepsPartialProgress ?: true), job, run)
+            split = job is SplitTransfer), job, run)
         slots[kind] = slot
         launch(slot)
         return true
     }
 
     private fun launch(slot: Slot) {
-        val attempt = Attempt { started -> EventQueue.invokeLater {
+        val attempt = Attempt(slot.job?.keepsPartialProgress ?: true) { started -> EventQueue.invokeLater {
             if (current(slot, started) && slot.row.phase == DownloadPhase.RUNNING) {
                 slot.row = slot.row.copy(phase = DownloadPhase.FINALIZING, message = "正在完成安装，不能中断")
                 publish()
@@ -149,7 +154,8 @@ internal class DownloadCenter(val log: (String) -> Unit, val changed: () -> Unit
         check(slot.attempt == null)
         slot.attempt = attempt
         slot.commandDuringRun = false
-        slot.row = slot.row.copy(phase = DownloadPhase.RUNNING, message = "正在执行", meters = emptyList(), dormant = false)
+        slot.row = slot.row.copy(phase = DownloadPhase.RUNNING, message = "正在执行", meters = emptyList(), dormant = false,
+            sourcesExhausted = false)
         flush(slot)
         val report = logger(slot, attempt)
         background(slot.row.kind) {
@@ -200,8 +206,8 @@ internal class DownloadCenter(val log: (String) -> Unit, val changed: () -> Unit
                 fail(slot, "资源清理尚未完成，请重试原操作。")
             error is TransferInterrupted && error.reason == TransferStop.PAUSE && stop == TransferStop.PAUSE ->
                 slot.row = slot.row.copy(phase = DownloadPhase.PAUSED, message = if (slot.row.keepsPartialProgress)
-                    "已暂停，保留进度" else "已暂停；可复用完整下载的安装包，未下载完的部分不能续传。")
-            error != null -> fail(slot, "任务失败：${detail(error)}")
+                    "已暂停，保留进度" else "已暂停；未完成的下载不能续传。")
+            error != null -> fail(slot, "任务失败：${detail(error)}", sourcesExhausted = error is ReleaseSourcesExhausted)
             else -> {
                 // Keep the slot occupied while applying the result, even if onSuccess opens a modal dialog.
                 val completion = result.getOrThrow()
@@ -278,7 +284,7 @@ internal class DownloadCenter(val log: (String) -> Unit, val changed: () -> Unit
 
     private fun clean(slot: Slot, stop: TransferStop) {
         val job = checkNotNull(slot.job)
-        val attempt = Attempt {} // new identity also rejects delayed messages from run() or an earlier cleanup
+        val attempt = Attempt(slot.row.keepsPartialProgress) {} // ignore delayed events from the previous attempt
         slot.attempt = attempt
         slot.row = slot.row.copy(phase = DownloadPhase.CANCELLING, cleanup = stop,
             message = when {
@@ -300,8 +306,8 @@ internal class DownloadCenter(val log: (String) -> Unit, val changed: () -> Unit
         }
     }
 
-    private fun fail(slot: Slot, message: String) {
-        slot.row = slot.row.copy(phase = DownloadPhase.FAILED, message = message, dormant = false)
+    private fun fail(slot: Slot, message: String, sourcesExhausted: Boolean = false) {
+        slot.row = slot.row.copy(phase = DownloadPhase.FAILED, message = message, dormant = false, sourcesExhausted = sourcesExhausted)
         // A failed flush/cleanup isn't a successful exit. Keep the exact operation available for inspection/retry.
         if (closing && !disposed && drainError == null) drainError = "${slot.row.title}：$message"
         note("${slot.row.title}：$message")

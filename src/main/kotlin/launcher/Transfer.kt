@@ -16,6 +16,12 @@ internal class TransferControl(private val onMeter: (TransferMeter) -> Unit, pri
         private set
     @Volatile var committed = false
         private set
+    @Volatile var keepsPartialProgress = true
+        private set
+
+    /** A worker may switch to a source that must restart truncated downloads. */
+    fun restartOnResume() { keepsPartialProgress = false }
+
     @Synchronized fun request(stop: TransferStop): Boolean {
         if (committed || reason != null) return false
         reason = stop

@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import java.awt.Desktop
 import java.awt.EventQueue
+import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.Executors
@@ -125,6 +126,8 @@ internal class LauncherState(val lib: Library, val dialogs: HostDialogs, val onE
     var release by mutableStateOf<Release?>(null)
         private set
     var releaseMessage by mutableStateOf("正在读取 GitHub 发布信息（含预发布）……")
+        private set
+    var releaseLookupFailed by mutableStateOf(false)
         private set
     var launcherUpdate by mutableStateOf<LauncherUpdateStatus>(LauncherUpdateStatus.Idle)
         private set
@@ -311,18 +314,19 @@ internal class LauncherState(val lib: Library, val dialogs: HostDialogs, val onE
 
     fun discover() = command {
         if (lookup) return@command
-        lookup = true; release = null; releaseMessage = "正在检查正式版与预发布版本……"
+        lookup = true; release = null; releaseLookupFailed = false
+        releaseMessage = "正在检查正式版与预发布版本……"
         background({ Releases.latest(::log) }) { result ->
-            lookup = false; release = result.getOrNull()
+            lookup = false; release = result.getOrNull(); releaseLookupFailed = result.isFailure
             releaseMessage = result.fold(
-                { "${it.tag}  ·  ${if (it.prerelease) "预发布" else "正式版"}\n${it.name}" },
+                { "${it.tag}  ·  ${if (it.prerelease) "预发布" else "正式版"}${if (it.fromCloud) " · 备用网盘" else ""}\n${it.name}" },
                 { "版本检查失败：${it.message}\n请点击「检查最新版本」手动重试；仍可导入已有文件。" })
         }
     }
     fun checkLauncherUpdate() = command {
         if (!canCheckLauncherUpdate) return@command
         launcherUpdate = LauncherUpdateStatus.Checking
-        background({ LauncherUpdates.check(updateParent) }) { result ->
+        background({ LauncherUpdates.check(updateParent, cloud = CloudReleaseSource.official) }) { result ->
             launcherUpdate = result.getOrElse { error ->
                 LauncherUpdateStatus.Failed((error.localizedMessage ?: error).toString()).also { log(it.message) }
             }
@@ -334,10 +338,14 @@ internal class LauncherState(val lib: Library, val dialogs: HostDialogs, val onE
         if (!canInstallLauncherUpdate) return@command
         val update = offer.candidate
         val target = offer.target
-        if (!dialogs.confirm("安装启动器 v${update.version}？\n\n新版将保存到：\n$target\n\n先尝试 GitHub 官方源一次，失败后尝试 gh 代理一次。校验通过才会安装。旧版、游戏和存档不会被覆盖；新版保留当前启动器设置。",
+        val downloadOrder = if (update.fromCloud) "将从备用网盘下载。" else
+            "先尝试 GitHub 官方源一次，再尝试 gh 代理一次；两者失败后尝试网盘上的同一版本。"
+        val proxyNotice = if (update.proxyChecksum) "\nGitHub 下载的 SHA-256 来自 gh-proxy.com，不能独立确认发布者。" else ""
+        if (!dialogs.confirm("安装启动器 v${update.version}？\n\n新版将保存到：\n$target\n\n" +
+                "$downloadOrder 网盘包不查 SHA-256，仍检查文件长度、ZIP 和版本。$proxyNotice\n旧版、游戏和存档不会被覆盖。",
             "确认更新启动器")) return@command
         if (!interactive || launcherUpdate !== offer || !canInstallLauncherUpdate) return@command
-        val job = LauncherUpdateImage(update, lib.portableSettings()).transfer(updateParent)
+        val job = LauncherUpdateImage(update, lib.portableSettings()).transfer(updateParent, cloud = CloudReleaseSource.official)
         downloads.start(DownloadKind.LAUNCHER, "启动器更新 · v${update.version}", target.toString(), job) { exe ->
             val installed = LauncherUpdateStatus.Installed(update.version, exe)
             launcherUpdate = installed
@@ -345,6 +353,8 @@ internal class LauncherState(val lib: Library, val dialogs: HostDialogs, val onE
             if (interactive) status = installed.message
         }
     }
+
+    fun openManualDownload() = command { Desktop.getDesktop().browse(URI(MANUAL_DOWNLOAD_URL)) }
 
     fun openNewLauncherFolder(exe: Path) = command {
         val installed = (launcherUpdate as? LauncherUpdateStatus.Installed)?.exe == exe ||
@@ -389,7 +399,11 @@ internal class LauncherState(val lib: Library, val dialogs: HostDialogs, val onE
     fun installEngine() = command {
         val version = release ?: return@command
         val dest = lib.destination; val selection = engineSelection
-        if (downloads.occupied(DownloadKind.ENGINE) || !dialogs.confirm("下载并校验 ${version.name}？\n安装父目录：$dest\n不同版本分开保存，不改写旧版。", "确认转译器下载")) return@command
+        if (downloads.occupied(DownloadKind.ENGINE) || !dialogs.confirm(
+            "下载并校验 ${version.name}？\n安装父目录：$dest\n不同版本分开保存，不改写旧版。\n\n" +
+                if (version.fromCloud) "将从备用网盘下载，不查 SHA-256；仍检查文件长度和 ZIP。" else
+                    "先尝试 GitHub 官方与 gh 代理。优先用官方 SHA-256，无法取得则可接受代理校验值。两者失败后从网盘下载同一版本，不查 SHA-256。",
+            "确认转译器下载")) return@command
         if (!interactive || version !== release || dest != lib.destination) return@command
         downloads.start(DownloadKind.ENGINE, "安装转译器 · ${version.tag}", dest.toString(), Releases.transfer(version, dest)) { exe ->
             log("转译器已校验并安装：$exe")

@@ -99,6 +99,21 @@ private val DownloadKind.service: String get() = when (this) {
         }
         if (!row.managed && running) Body("此任务由外部服务执行，无法在启动器内暂停或取消。")
         TransferActions(row, app)
+        if (row.sourcesExhausted && row.kind in setOf(DownloadKind.ENGINE, DownloadKind.LAUNCHER)) {
+            ManualDownloadFallback(app, launcher = row.kind == DownloadKind.LAUNCHER)
+        }
+    }
+}
+
+@Composable internal fun ManualDownloadFallback(app: LauncherState, launcher: Boolean) {
+    val instructions = if (launcher) "下载完整 Windows x64 便携包，解压到新目录。退出旧版后再打开新版。"
+        else "下载转译器 ZIP，完整解压后在「本地文件」导入 victory.exe。"
+    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp), color = Mist) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Text("自动来源不可用？", color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+            Body("$instructions 请自行核对文件来源、版本和校验值。")
+            Action("手动下载（备用）", app::openManualDownload, enabled = !app.downloads.closing, symbol = Mark.LINK)
+        }
     }
 }
 
@@ -110,7 +125,7 @@ private val DownloadKind.service: String get() = when (this) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 IconTile(Mark.CHECK)
                 Column(Modifier.weight(1f)) {
-                    Eyebrow("下载、SHA-256 校验、解压均已完成")
+                    Eyebrow("下载、解压和安装均已完成")
                     Text(row.title, color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                 }
                 Surface(color = Paper, shape = RoundedCornerShape(50)) {
@@ -159,7 +174,7 @@ private val DownloadKind.service: String get() = when (this) {
         if (row.canResume) Action(when {
             row.phase == DownloadPhase.FAILED -> "重试任务"
             row.keepsPartialProgress -> "继续下载"
-            else -> "继续更新"
+            else -> "继续任务"
         }, { app.resumeDownload(kind) }, primary = true)
         if (keep) {
             val label = if (row.keepsPartialProgress) "取消并保留进度" else "取消并保留缓存"

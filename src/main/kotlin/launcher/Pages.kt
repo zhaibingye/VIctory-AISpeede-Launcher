@@ -155,6 +155,7 @@ private val gameKeys = listOf(
             Action(if(engineBusy) "任务已在下载中心" else "下载此版本",app::installEngine,!engineBusy && !app.lookup && app.release!=null,true,Mark.DOWN)
             Action("检查最新版本",app::discover,!app.lookup)
         }
+        if (app.releaseLookupFailed) ManualDownloadFallback(app, launcher = false)
     }
     Panel("获取游戏文件",Mark.BOX,"qBittorrent EE") {
         Body("分别下载游戏本体和运行程序 ZIP。安装时会解压运行程序并保留原始 ZIP；安装完成后不会自动做种。内置 Enhanced Edition 默认断开命中已知迅雷特征的公开种子节点。")
@@ -217,6 +218,7 @@ private data class Place(val name:String,val description:String,val icon:Mark,va
             Action("查看发布页", { link("$LAUNCHER_REPOSITORY/releases") }, symbol = Mark.LINK)
         }
         if (task != null) TransferCard(task, app)
+        if (update is LauncherUpdateStatus.Failed) ManualDownloadFallback(app, launcher = true)
     }
     Panel("项目与作者",Mark.INFO) {
         Text("原作者  ·  $ORIGINAL_AUTHOR",color=Ink,fontSize=18.sp,fontWeight=FontWeight.SemiBold)

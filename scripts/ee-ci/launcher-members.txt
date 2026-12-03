@@ -31,6 +31,7 @@ scripts/public/runtime-files.txt
 scripts/public/support/Check-Path.ps1
 scripts/public/support/EE-Runtime.ps1
 settings.gradle
+src/main/kotlin/launcher/CloudReleaseSource.kt
 src/main/kotlin/launcher/DownloadCenter.kt
 src/main/kotlin/launcher/Graphics.kt
 src/main/kotlin/launcher/HostDialogs.kt
@@ -74,6 +75,7 @@ src/main/resources/graphics/repair-display.ps1
 src/main/resources/icons/launcher.svg
 src/main/resources/launcher-version.txt
 src/main/resources/tracker.txt
+src/test/kotlin/launcher/CloudReleaseSourceTest.kt
 src/test/kotlin/launcher/ContributionGoalTest.kt
 src/test/kotlin/launcher/DriverRepairTest.kt
 src/test/kotlin/launcher/LaunchOptionsTest.kt

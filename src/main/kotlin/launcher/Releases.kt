@@ -2,7 +2,6 @@ package launcher
 
 import com.google.gson.JsonArray
 import com.google.gson.JsonElement
-import com.google.gson.JsonNull
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import java.io.FilterInputStream
@@ -20,9 +19,34 @@ import javax.net.ssl.HttpsURLConnection
 data class Release(val tag: String, val prerelease: Boolean, val name: String) {
     // Not a constructor/copy parameter: changing a release's identity must discard its proof.
     internal var officialProof: ReleaseProof? = null
+    internal var fromCloud: Boolean = false
 }
 
-internal data class ReleaseProof(val digest: String?, val sumsName: String, val sumsDigest: String?)
+internal data class ReleaseProof(val digest: String?, val sumsName: String?, val sumsDigest: String?)
+internal data class GitHubAsset(val name: String, val digest: String?)
+internal class ReleaseSourcesExhausted(message: String, cause: IOException?) : IOException(message, cause)
+
+internal fun JsonObject.githubText(key: String): String? =
+    get(key)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
+internal fun JsonObject.githubFlag(key: String): Boolean? =
+    get(key)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }?.asBoolean
+
+/** Bounded metadata/checksum reads share the same cancellation rule for every source. */
+internal fun InputStream.readReleaseResponse(limit: Int, checkpoint: () -> Unit): ByteArray {
+    val checked = object : FilterInputStream(this) {
+        override fun read(): Int {
+            checkpoint()
+            return super.read().also { checkpoint() }
+        }
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            checkpoint()
+            return super.read(b, off, len).also { checkpoint() }
+        }
+    }
+    return checked.readNBytes(limit + 1).also {
+        releaseCheck(it.size <= limit) { "下载源响应超过允许大小。" }
+    }
+}
 
 object Releases {
     private const val REPO = "zhaibingye/VIctory-AISpeede"
@@ -33,61 +57,88 @@ object Releases {
     private const val READ_TIMEOUT = 4_000
     private val windowsZip = Regex("(?:^|[-_.])(?:(?:windows|win)[-_](?:x64|amd64|x86_64)|win64)\\.zip$", RegexOption.IGNORE_CASE)
     private val hexDigest = Regex("[0-9a-fA-F]{64}")
+    private val checksumNames = listOf("SHA256SUMS.txt", "SHA256SUMS")
     private val reserved = Regex("CON|PRN|AUX|NUL|CONIN\\$|CONOUT\\$|CLOCK\\$|(?:COM|LPT)[0-9¹²³]", RegexOption.IGNORE_CASE)
     private val githubHosts = setOf("api.github.com", "github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com", "github-releases.githubusercontent.com")
 
-    private data class Published(val time: Instant, val id: Long, val meta: JsonObject, val official: Boolean)
+    private data class Published(val time: Instant, val id: Long, val meta: JsonObject)
     private val publicationOrder = compareBy<Published>({ it.time }, { it.id })
 
-    /** Metadata only. Published time, not tag ordering, determines the winner. */
-    fun latest(log: (String) -> Unit): Release {
-        var newest: Published? = null
-        var page = 1
-        while (true) {
-            val url = "$API?per_page=100&page=$page"
-            val (count, candidate) = attempts("获取版本列表（第 $page 页）", log) { proxy, _ ->
-                request(url, proxy, json = true) { input ->
-                    parseJson(input) { json ->
+    fun latest(log: (String) -> Unit): Release = latest(log, CloudReleaseSource.official)
+
+    internal fun latest(log: (String) -> Unit, cloud: CloudReleaseSource?,
+                        open: (URI) -> HttpsURLConnection = ::connect): Release = try {
+        latestFromGitHub(log, open)
+    } catch (e: IOException) {
+        if (cloud == null) throw e
+        cloudFallback(e) {
+            cloud.latest(CloudPackage.TRANSLATOR).release.also {
+                it.fromCloud = true
+                log("备用网盘最新版：${it.tag} · ${it.name}")
+            }
+        }
+    }
+
+    /** Each attempt reads a coherent list from one source: never combine pages from different caches. */
+    private fun latestFromGitHub(log: (String) -> Unit, open: (URI) -> HttpsURLConnection): Release =
+        attempts("获取转译器版本", log) { proxy, _ ->
+            var newest: Published? = null
+            for (page in 1..1000) {
+                val (count, candidate) = request("$API?per_page=100&page=$page", proxy, json = true, open = open) { bytes ->
+                    parseJson(bytes) { json ->
                         val entries = json.asJsonArray
                         val best = entries.asSequence().mapNotNull { entry ->
                             val meta = entry.asJsonObject
-                            if (meta["draft"].asBoolean) return@mapNotNull null
-                            val published = meta.string("published_at") ?: return@mapNotNull null
-                            Published(Instant.parse(published), meta["id"].asLong, meta, !proxy)
+                            if (meta.githubFlag("draft") != false) return@mapNotNull null
+                            val published = meta.githubText("published_at") ?: return@mapNotNull null
+                            Published(Instant.parse(published), meta["id"].asLong, meta)
                         }.maxWithOrNull(publicationOrder)
                         entries.size() to best
                     }
                 }
+                if (candidate != null && (newest == null || publicationOrder.compare(candidate, newest) > 0)) newest = candidate
+                if (count < 100) {
+                    val best = newest ?: fail("No published releases found")
+                    return@attempts select(best.meta, !proxy).also { log("最新发布：${it.tag} · ${it.name}") }
+                }
             }
-            if (candidate != null && (newest == null || publicationOrder.compare(candidate, newest) > 0)) newest = candidate
-            if (count < 100) break
-            if (++page > 1000) fail("Release history is too large to determine the latest release safely")
+            fail("Release history is too large to determine the latest release safely")
         }
-        val best = newest ?: fail("No published releases found")
-        return select(best.meta, best.official).also { log("最新发布：${it.tag} · ${it.name}") }
-    }
 
     private fun select(meta: JsonObject, official: Boolean): Release {
-        if (meta["draft"]?.asBoolean != false || meta.string("published_at") == null) fail("Unpublished release")
-        val tag = meta.string("tag_name") ?: fail("Missing release tag")
-        val assets = (meta["assets"]?.asJsonArray ?: JsonArray()).map { it.asJsonObject }
-            .filter { it.string("state") == "uploaded" }
-        val candidates = assets.filter { windowsZip.containsMatchIn(it.string("name") ?: "") }
+        if (meta.githubFlag("draft") != false || meta.githubText("published_at") == null) fail("Unpublished release")
+        val tag = meta.githubText("tag_name") ?: fail("Missing release tag")
+        val prerelease = meta.githubFlag("prerelease") ?: fail("Missing prerelease flag")
+        val assets = uploadedAssets(meta)
+        val candidates = assets.filter { windowsZip.containsMatchIn(it.name) }
         val asset = candidates.singleOrNull() ?: fail("Expected one Windows x64 ZIP for $tag; found ${candidates.size}")
-        val release = Release(tag, meta["prerelease"].asBoolean, asset["name"].asString)
+        val release = Release(tag, prerelease, asset.name)
         validateIdentity(release)
-        if (official) {
-            val sums = listOf("SHA256SUMS", "SHA256SUMS.txt").firstNotNullOfOrNull { expected ->
-                assets.singleOrNull { it.string("name").equals(expected, ignoreCase = true) }
-            }
-            release.officialProof = ReleaseProof(asset.sha256(), sums?.string("name") ?: "SHA256SUMS", sums?.sha256())
-        }
+        if (official) release.officialProof = releaseProof(assets, asset)
         return release
+    }
+
+    internal fun uploadedAssets(meta: JsonObject): List<GitHubAsset> {
+        val entries = meta["assets"] as? JsonArray ?: fail("Invalid GitHub assets list")
+        return entries.mapNotNull { entry ->
+            val asset = entry as? JsonObject ?: fail("Invalid GitHub asset metadata")
+            val state = asset.githubText("state") ?: fail("Missing GitHub asset state")
+            if (state != "uploaded") return@mapNotNull null
+            val name = asset.githubText("name") ?: fail("Missing GitHub asset name")
+            GitHubAsset(name, sha256Digest(asset.githubText("digest")))
+        }
+    }
+
+    internal fun releaseProof(assets: List<GitHubAsset>, asset: GitHubAsset): ReleaseProof {
+        val sums = checksumNames.firstNotNullOfOrNull { expected ->
+            assets.singleOrNull { it.name.equals(expected, ignoreCase = true) }
+        }
+        return ReleaseProof(asset.digest, sums?.name, sums?.digest)
     }
 
     /** The UI can construct this on the EDT. Files, locks and connections are opened only by run/cancel. */
     internal fun transfer(release: Release, destination: Path): ManagedTransfer =
-        ReleaseTransfer(release, destination, stateDir.resolve("engine-transfers"))
+        ReleaseTransfer(release, destination, stateDir.resolve("engine-transfers"), cloud = CloudReleaseSource.official)
 
     fun install(release: Release, destination: Path, log: (String) -> Unit): Path =
         transfer(release, destination).run(TransferControl({}), log)
@@ -104,14 +155,13 @@ object Releases {
             "v0.1.28-beta" to "Victory-AISpeed-XSS-beta.0.1.28-windows-x64.zip" ->
                 return "2446c8d0236714d16555bb8df43f0ad7b2906e19ccec694f6bf36dfabeb7a77a"
         }
-        return attempts("确认官方校验值", log, control) { proxy, source ->
-            control.report(TransferMeter(release.name, "确认官方 SHA-256", detail = source))
-            // A proxy can replace BOTH a ZIP and its checksum. Only official TLS responses
-            // establish a root of trust. Recover metadata by tag for copied/proxy-only releases.
+        return attempts("获取转译器校验值", log, control) { proxy, source ->
+            control.report(TransferMeter(release.name, "获取 SHA-256", detail = source))
+            // Prefer official metadata, including for a release discovered through the proxy.
             if (!proxy && proof == null) {
                 try {
-                    val matched = request("$API/tags/${segment(release.tag)}", false, json = true, control = control, open = open) { input ->
-                        parseJson(input) { select(it.asJsonObject, true) }
+                    val matched = request("$API/tags/${segment(release.tag)}", false, json = true, control = control, open = open) { bytes ->
+                        parseJson(bytes) { select(it.asJsonObject, true) }
                     }
                     if (matched == release) proof = matched.officialProof
                 } catch (e: IOException) {
@@ -121,20 +171,43 @@ object Releases {
             }
             val current = proof
             current?.digest?.let { return@attempts it }
-            val sums = current?.sumsName ?: "SHA256SUMS"
-            val pinned = current?.sumsDigest
-            if (proxy && pinned == null) fail("No official digest to authenticate a proxied $sums")
-            request(assetUrl(release, sums), proxy, control = control, open = open) { input ->
-                val bytes = readBounded(input, 2 shl 20)
-                if (pinned != null && pinned != releaseHash(bytes)) fail("Invalid SHA-256 for $sums")
-                val gnu = Regex("^([0-9a-fA-F]{64})[ \\t]+\\*?(?:\\./)?${Regex.escape(release.name)}$")
-                val bsd = Regex("^SHA256 \\(${Regex.escape(release.name)}\\) = ([0-9a-fA-F]{64})$")
-                val hashes = bytes.toString(UTF_8).removePrefix("\uFEFF").lineSequence().mapNotNull { line ->
-                    gnu.matchEntire(line)?.groupValues?.get(1) ?: bsd.matchEntire(line)?.groupValues?.get(1)
-                }.toList()
-                hashes.singleOrNull()?.lowercase(Locale.ROOT) ?: fail("No unique checksum for ${release.name} in $sums")
+            val digest = readChecksum(release.name, current, proxy, open, control) { assetUrl(release, it) }
+            if (proxy && current?.sumsDigest == null) {
+                log("官方校验值不可用；已使用 gh-proxy.com 提供的校验清单，仅确认包与代理清单一致。")
+            }
+            digest
+        }
+    }
+
+    internal fun readChecksum(asset: String, proof: ReleaseProof?, proxy: Boolean,
+                              open: (URI) -> HttpsURLConnection, control: TransferControl? = null,
+                              manifestUrl: (String) -> String): String {
+        // If metadata named the manifest, never switch to a different file on a hash mismatch.
+        val names = proof?.sumsName?.let(::listOf) ?: checksumNames
+        val pinned = proof?.sumsDigest
+        var failure: IOException? = null
+        for (name in names) {
+            try {
+                return request(manifestUrl(name), proxy, control = control, open = open) { bytes ->
+                    if (pinned != null && pinned != releaseHash(bytes)) fail("Invalid SHA-256 for $name")
+                    checksumEntry(bytes, asset, name)
+                }
+            } catch (e: IOException) {
+                checkRequest(control)
+                failure?.let(e::addSuppressed)
+                failure = e
             }
         }
+        throw checkNotNull(failure)
+    }
+
+    private fun checksumEntry(bytes: ByteArray, asset: String, manifest: String): String {
+        val gnu = Regex("^([0-9a-fA-F]{64})[ \\t]+\\*?(?:\\./)?${Regex.escape(asset)}$")
+        val bsd = Regex("^SHA256 \\(${Regex.escape(asset)}\\) = ([0-9a-fA-F]{64})$")
+        val hashes = bytes.toString(UTF_8).removePrefix("\uFEFF").lineSequence().mapNotNull { line ->
+            gnu.matchEntire(line)?.groupValues?.get(1) ?: bsd.matchEntire(line)?.groupValues?.get(1)
+        }.toList()
+        return hashes.singleOrNull()?.lowercase(Locale.ROOT) ?: fail("No unique checksum for $asset in $manifest")
     }
 
     internal fun safePart(s: String): Boolean = s.isNotBlank() && s.length <= 255 && s != "." && s != ".." &&
@@ -165,28 +238,21 @@ object Releases {
         }
         val summary = if (rounds == 1) "GitHub 官方源与 gh 代理各尝试一次，均未成功。"
                       else "官方源与镜像均已重试三轮，请手动重试。"
-        throw IOException("$label：$summary\n${if (rounds == 1) failures.joinToString("\n") else last?.message}", last)
+        throw ReleaseSourcesExhausted("$label：$summary\n${if (rounds == 1) failures.joinToString("\n") else last?.message}", last)
     }
 
-    internal fun <T> officialJson(url: String, open: (URI) -> HttpsURLConnection, decode: (JsonObject) -> T): T =
-        request(url, proxy = false, json = true, open = open) { input ->
-            parseJson(input) { decode(it.asJsonObject) }
+    internal fun <T> releaseJson(url: String, proxy: Boolean, open: (URI) -> HttpsURLConnection, decode: (JsonObject) -> T): T =
+        request(url, proxy = proxy, json = true, open = open) { bytes ->
+            parseJson(bytes) { decode(it.asJsonObject) }
         }
 
     private fun <T> request(url: String, proxy: Boolean, json: Boolean = false, control: TransferControl? = null,
-                            open: (URI) -> HttpsURLConnection = ::connect, body: (InputStream) -> T): T =
+                            open: (URI) -> HttpsURLConnection = ::connect, body: (ByteArray) -> T): T =
         exchange(url, proxy, json, control, emptyMap(), open) { c, status ->
             if (status != 200) fail("HTTP $status from ${c.url.host}")
-            object : FilterInputStream(c.inputStream) {
-                override fun read(): Int {
-                    checkRequest(control)
-                    return super.read()
-                }
-                override fun read(b: ByteArray, off: Int, len: Int): Int {
-                    checkRequest(control)
-                    return super.read(b, off, len)
-                }
-            }.use(body)
+            val limit = if (json) 16 shl 20 else 2 shl 20
+            val bytes = c.inputStream.use { it.readReleaseResponse(limit) { checkRequest(control) } }
+            body(bytes)
         }
 
     private fun checkRequest(control: TransferControl?) {
@@ -232,18 +298,13 @@ object Releases {
         fail("Too many redirects")
     }
 
-    private fun <T> parseJson(input: InputStream, decode: (JsonElement) -> T): T = try {
-        decode(JsonParser.parseString(readBounded(input, 16 shl 20).toString(UTF_8)))
+    private fun <T> parseJson(bytes: ByteArray, decode: (JsonElement) -> T): T = try {
+        decode(JsonParser.parseString(bytes.toString(UTF_8)))
     } catch (e: TransferInterrupted) { throw e }
       catch (e: RuntimeException) { throw IOException("Invalid GitHub release metadata", e) }
 
-    private fun readBounded(input: InputStream, limit: Int): ByteArray = input.readNBytes(limit + 1).also {
-        if (it.size > limit) fail("Response too large")
-    }
-    private fun JsonObject.string(key: String): String? = get(key)?.takeUnless { it is JsonNull }?.asString
-    internal fun sha256Digest(value: String?): String? = value?.takeIf { it.startsWith("sha256:", ignoreCase = true) }
+    private fun sha256Digest(value: String?): String? = value?.takeIf { it.startsWith("sha256:", ignoreCase = true) }
         ?.substringAfter(':')?.takeIf(hexDigest::matches)?.lowercase(Locale.ROOT)
-    private fun JsonObject.sha256(): String? = sha256Digest(string("digest"))
     private fun segment(s: String) = URLEncoder.encode(s, UTF_8).replace("+", "%20")
     internal fun assetUrl(release: Release, name: String) = "$DOWNLOAD/${segment(release.tag)}/${segment(name)}"
     private fun fail(message: String): Nothing = throw IOException(message)

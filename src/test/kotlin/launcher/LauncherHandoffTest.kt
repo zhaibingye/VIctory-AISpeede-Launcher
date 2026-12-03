@@ -160,6 +160,52 @@ class LauncherHandoffTest {
         } finally { edt { center.dispose() } }
     }
 
+    @Test fun translatorPauseAfterSwitchingSourcesDoesNotPromiseResume() {
+        val switched = CountDownLatch(1); val paused = CountDownLatch(1)
+        lateinit var center: DownloadCenter
+        center = edt { DownloadCenter({}, {
+            if (center.rows.singleOrNull()?.phase == DownloadPhase.PAUSED) paused.countDown()
+        }) }
+        val job = object : ManagedTransfer {
+            override fun run(control: TransferControl, log: (String) -> Unit): Path {
+                check(control.keepsPartialProgress)
+                control.restartOnResume()
+                switched.countDown()
+                while (true) { control.checkpoint(); Thread.sleep(2) }
+            }
+            override fun cancel(purge: Boolean, log: (String) -> Unit) = error("unexpected cleanup")
+        }
+        try {
+            edt { assertTrue(center.start(DownloadKind.ENGINE, "translator", "parent", job) { error("not installed") }) }
+            switched.waitFor(); edt { center.pause(DownloadKind.ENGINE) }; paused.waitFor()
+            val row = edt { center.rows.single() }
+            assertFalse(row.keepsPartialProgress)
+            assertContains(row.message, "不能续传")
+        } finally { edt { center.dispose() } }
+    }
+
+    @Test fun manualDownloadAppearsForSourceExhaustionNotLocalInstallFailure() {
+        val snapshots = java.util.concurrent.LinkedBlockingQueue<DownloadRow>()
+        val attempts = AtomicInteger()
+        lateinit var center: DownloadCenter
+        center = edt { DownloadCenter({}, {
+            center.rows.singleOrNull()?.takeIf { it.phase == DownloadPhase.FAILED }?.let(snapshots::add)
+        }) }
+        val job = object : ManagedTransfer {
+            override fun run(control: TransferControl, log: (String) -> Unit): Path {
+                if (attempts.incrementAndGet() == 1) throw ReleaseSourcesExhausted("offline", null)
+                error("local disk error")
+            }
+            override fun cancel(purge: Boolean, log: (String) -> Unit) = error("unexpected cleanup")
+        }
+        try {
+            edt { assertTrue(center.start(DownloadKind.LAUNCHER, "update", "parent", job) { error("not installed") }) }
+            assertTrue(assertNotNull(snapshots.poll(5, TimeUnit.SECONDS)).sourcesExhausted)
+            edt { center.resume(DownloadKind.LAUNCHER) }
+            assertFalse(assertNotNull(snapshots.poll(5, TimeUnit.SECONDS)).sourcesExhausted)
+        } finally { edt { center.dispose() } }
+    }
+
     @Test fun pendingPurgeAndExternalJobBothDrainAndFailureReopensForExactRetry() {
         val center = edt { DownloadCenter({}) }
         val entered = CountDownLatch(1); val cleaning = CountDownLatch(1); val releaseCleanup = CountDownLatch(1)

@@ -2,6 +2,7 @@
 package launcher
 
 import java.io.IOException
+import java.io.InputStream
 import java.net.URI
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
@@ -14,7 +15,6 @@ import java.util.HexFormat
 import javax.net.ssl.HttpsURLConnection
 import kotlin.math.ceil
 
-private const val MAX_ZIP = 8L shl 30
 private val contentRange = Regex("bytes ([0-9]+)-([0-9]+)/([0-9]+)", RegexOption.IGNORE_CASE)
 private val strongETag = Regex("\"[!#-~]{0,512}\"") // no W/ tags, control bytes, or embedded quote
 
@@ -40,6 +40,7 @@ internal class ReleaseMeter(private val control: TransferControl, private val na
 /** Injectable TLS transport only for offline synthetic tests. No I/O until run. */
 internal class ReleaseTransfer(private val release: Release, destination: Path, stateHome: Path,
                               private val launcher: LauncherUpdateImage? = null,
+                              private val cloud: CloudReleaseSource? = null,
                               private val open: (URI) -> HttpsURLConnection = Releases::connect) : ManagedTransfer {
     private val root = destination.toAbsolutePath().normalize()
     private val index = ReleaseIndex(stateHome.toAbsolutePath().normalize(), root, release,
@@ -50,7 +51,8 @@ internal class ReleaseTransfer(private val release: Release, destination: Path, 
         return root.resolve("version-$slug-${releaseHash(release.tag.toByteArray(UTF_8)).take(16)}")
     }
 
-    override val keepsPartialProgress get() = launcher == null
+    private val cloudOnly get() = launcher?.update?.fromCloud ?: release.fromCloud
+    override val keepsPartialProgress get() = launcher == null && !cloudOnly
 
     override fun cancel(purge: Boolean, log: (String) -> Unit) {
         if (purge) index.locked { index.purge() }
@@ -62,27 +64,88 @@ internal class ReleaseTransfer(private val release: Release, destination: Path, 
         releaseDirs(root, create = true)
         releaseCheck(Files.notExists(version, NOFOLLOW_LINKS)) { "Install directory already exists: $version (not overwritten)" }
         val w = index.acquire()
-        val expected = launcher?.update?.digest ?: Releases.expectedDigest(release, control, log, open)
-        val slots = listOf(Slot(w, false, expected, control), Slot(w, true, expected, control))
-        // A pause during checksum/extraction needs no network on resume, even for a mirror download.
-        val cached = slots.firstNotNullOfOrNull { it.verifiedIfComplete("${it.source} · 本地缓存") }
-        val verified = cached ?: Releases.attempts("下载 ${release.name}", log, control, rounds = if (launcher == null) 3 else 1) { proxy, source ->
-            val slot = slots[if (proxy) 1 else 0]
-            control.report(TransferMeter(release.name, "连接下载源", detail = source))
-            slot.download(source)
-            slot.verifiedIfComplete(source) ?: throw IOException("SHA-256 mismatch for ${release.name}")
-        }
-        val exe = verified.lease.use {
+        val archive = stageArchive(w, control, log)
+        val exe = archive.lease.use {
             control.checkpoint()
-            log("SHA-256 校验通过，正在解压 ${release.name}")
-            extractRelease(w, verified.file, version, control, release.name, verified.source, launcher)
+            log(if (archive.shaChecked) "SHA-256 校验通过，正在解压 ${release.name}"
+                else "备用网盘 ZIP 已完整下载，正在检查 ZIP 结构并解压（不查 SHA-256）：${release.name}")
+            extractRelease(w, archive.file, version, control, release.name, archive.source, launcher)
         }
         // Once published, a cleanup failure is NOT an installation failure. Never target version.
         try { index.purge() } catch (e: Exception) { log("已安装；保留无法安全清理的暂存数据：${e.message}") }
         log("Installed: $exe"); exe
     }
 
-    private class Verified(val file: Path, val lease: FileChannel, val source: String)
+    private class StagedArchive(val file: Path, val lease: FileChannel, val source: String, val shaChecked: Boolean)
+
+    private fun stageArchive(w: ReleaseWorkspace, control: TransferControl, log: (String) -> Unit): StagedArchive {
+        if (!cloudOnly) try {
+            return stageGitHub(w, control, log)
+        } catch (e: ReleaseSourcesExhausted) {
+            if (cloud == null) throw e
+            log("GitHub 官方与 gh 代理均未成功，尝试备用网盘上的同一版本。")
+            return cloudFallback(e) { stageCloud(w, control, cloud) }
+        }
+        return cloudFallback { stageCloud(w, control, cloud ?: throw IOException("备用网盘不可用。")) }
+    }
+
+    private fun stageGitHub(w: ReleaseWorkspace, control: TransferControl, log: (String) -> Unit): StagedArchive {
+        val expected = launcher?.update?.digest ?: Releases.expectedDigest(release, control, log, open)
+        val slots = listOf(Slot(w, false, expected, control), Slot(w, true, expected, control))
+        // A pause during checksum/extraction needs no network on resume, even for a mirror download.
+        val cached = slots.firstNotNullOfOrNull { it.verifiedIfComplete("${it.source} · 本地缓存") }
+        return cached ?: Releases.attempts("下载 ${release.name}", log, control, rounds = if (launcher == null) 3 else 1) { proxy, source ->
+            val slot = slots[if (proxy) 1 else 0]
+            control.report(TransferMeter(release.name, "连接下载源", detail = source))
+            slot.download(source)
+            slot.verifiedIfComplete(source) ?: throw IOException("SHA-256 mismatch for ${release.name}")
+        }
+    }
+
+    private fun stageCloud(w: ReleaseWorkspace, control: TransferControl, source: CloudReleaseSource): StagedArchive {
+        val product = if (launcher == null) CloudPackage.TRANSLATOR else CloudPackage.LAUNCHER
+        val label = "$CLOUD_SOURCE_LABEL · 不查 SHA-256"
+        control.restartOnResume()
+        control.report(TransferMeter(release.name, "连接下载源", detail = label))
+        val asset = source.matching(product, release, control)
+        // Never reuse another source's bytes or stale/partial no-hash bytes.
+        val file = w.dir.resolve("netdisk.part")
+        source.download(asset, control) { c ->
+            val meter = ReleaseMeter(control, release.name, "下载中", 0, asset.size, label)
+            c.inputStream.use { input ->
+                w.writer(file, create = Files.notExists(file, NOFOLLOW_LINKS)).use { out ->
+                    out.truncate(0)
+                    val size = receiveBody(input, out, 0, asset.size, control, meter)
+                    meter.update(size, finish = true)
+                }
+            }
+        }
+        val lease = releaseChannel(file, write = false)
+        try {
+            w.check(file, false)
+            releaseCheck(lease.size() == asset.size) { "网盘 ZIP 的本地长度已变化。" }
+            return StagedArchive(file, lease, label, shaChecked = false)
+        } catch (t: Throwable) { lease.close(); throw t }
+    }
+
+    private fun receiveBody(input: InputStream, out: FileChannel, start: Long, total: Long?, control: TransferControl,
+                            meter: ReleaseMeter): Long {
+        val buf = ByteArray(128 * 1024)
+        var pos = start
+        while (true) {
+            control.checkpoint()
+            val n = input.read(buf)
+            control.checkpoint()
+            if (n < 0) break
+            releaseCheck(pos + n <= (total ?: MAX_RELEASE_ARCHIVE_BYTES)) { "Release body exceeds declared size" }
+            val bytes = ByteBuffer.wrap(buf, 0, n)
+            while (bytes.hasRemaining()) out.write(bytes)
+            pos += n; meter.update(pos)
+        }
+        releaseCheck(pos > 0 && (total == null || pos == total)) { "Truncated release response ($pos / $total)" }
+        out.force(false)
+        return pos
+    }
 
     /** Sources have separate, digest-bound representations. Never carry If-Range across mirrors. */
     private inner class Slot(val w: ReleaseWorkspace, val proxy: Boolean, val expected: String, val control: TransferControl) {
@@ -98,10 +161,10 @@ internal class ReleaseTransfer(private val release: Release, destination: Path, 
             return releaseAttrs(file).size()
         }
 
-        fun verifiedIfComplete(detail: String): Verified? {
+        fun verifiedIfComplete(detail: String): StagedArchive? {
             if (get("sha256") != expected || Files.notExists(file, NOFOLLOW_LINKS)) return null
             val size = size()
-            if (size !in 1..MAX_ZIP || (get("complete") != "yes" && get("total")?.toLongOrNull() != size)) return null
+            if (size !in 1..MAX_RELEASE_ARCHIVE_BYTES || (get("complete") != "yes" && get("total")?.toLongOrNull() != size)) return null
             val lease = releaseChannel(file, write = false)
             try {
                 w.check(file, false)
@@ -115,7 +178,7 @@ internal class ReleaseTransfer(private val release: Release, destination: Path, 
                     bytes.flip(); digest.update(bytes); meter.update(lease.position())
                 }
                 meter.update(lease.position(), finish = true)
-                if (HexFormat.of().formatHex(digest.digest()) == expected) return Verified(file, lease, detail)
+                if (HexFormat.of().formatHex(digest.digest()) == expected) return StagedArchive(file, lease, detail, shaChecked = true)
                 // Never try Range against a corrupt complete archive.
                 set("sha256", null); index.save(w.state)
             } catch (t: Throwable) {
@@ -129,7 +192,7 @@ internal class ReleaseTransfer(private val release: Release, destination: Path, 
             // Range-to-full fallback within a source attempt.
             val retained = if (keepsPartialProgress && !Files.notExists(file, NOFOLLOW_LINKS)) size() else 0
             val tag = get("etag")?.takeIf(strongETag::matches)
-            if (get("sha256") == expected && retained in 1 until MAX_ZIP && tag != null) {
+            if (get("sha256") == expected && retained in 1 until MAX_RELEASE_ARCHIVE_BYTES && tag != null) {
                 if (receive(retained, tag, detail)) return
                 control.checkpoint() // changed representation / unsatisfiable Range; request a clean 200 once
             }
@@ -152,7 +215,7 @@ internal class ReleaseTransfer(private val release: Release, destination: Path, 
                         val end = range?.get(2)?.toLongOrNull()
                         total = range?.get(3)?.toLongOrNull()
                         if (tag == null || receivedTag != tag || get("endpoint") != endpoint ||
-                            range?.get(1)?.toLongOrNull() != offset || total == null || total !in (offset + 1)..MAX_ZIP ||
+                            range?.get(1)?.toLongOrNull() != offset || total == null || total !in (offset + 1)..MAX_RELEASE_ARCHIVE_BYTES ||
                             end != total - 1 || (length != null && length != total - offset) ||
                             (get("total") != null && get("total")?.toLongOrNull() != total)) return@exchange false
                         start = offset
@@ -164,9 +227,10 @@ internal class ReleaseTransfer(private val release: Release, destination: Path, 
                     else -> throw IOException("HTTP $status from $source")
                 }
                 releaseCheck(c.getHeaderField("Content-Encoding")?.equals("identity", true) != false &&
-                    (total == null || total in 1..MAX_ZIP)) { "Unsupported or oversized release response" }
+                    (total == null || total in 1..MAX_RELEASE_ARCHIVE_BYTES)) { "Unsupported or oversized release response" }
                 control.checkpoint()
                 val meter = ReleaseMeter(control, release.name, "下载中", start, total, detail)
+                // Establish the response stream before touching a retained partial file.
                 c.inputStream.use { input ->
                     w.writer(file, create = Files.notExists(file, NOFOLLOW_LINKS)).use { out ->
                         if (start == 0L) {
@@ -177,20 +241,7 @@ internal class ReleaseTransfer(private val release: Release, destination: Path, 
                         out.position(start)
                         set("sha256", expected); set("etag", receivedTag); set("endpoint", endpoint)
                         set("total", total?.toString()); set("complete", null); index.save(w.state)
-                        val buf = ByteArray(128 * 1024)
-                        var pos = start
-                        while (true) {
-                            control.checkpoint()
-                            val n = input.read(buf)
-                            control.checkpoint()
-                            if (n < 0) break
-                            releaseCheck(pos + n <= (total ?: MAX_ZIP)) { "Release body exceeds declared size" }
-                            val bytes = ByteBuffer.wrap(buf, 0, n)
-                            while (bytes.hasRemaining()) out.write(bytes)
-                            pos += n; meter.update(pos)
-                        }
-                        releaseCheck(pos > 0 && (total == null || pos == total)) { "Truncated release response ($pos / $total)" }
-                        out.force(false)
+                        val pos = receiveBody(input, out, start, total, control, meter)
                         set("complete", "yes"); index.save(w.state)
                         meter.update(pos, finish = true)
                     }
