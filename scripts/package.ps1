@@ -16,6 +16,8 @@ param([string]$JdkHome, [string]$SevenZip, [switch]$SideBySide)
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
+$version = [IO.File]::ReadAllText("$root/src/main/resources/launcher-version.txt").Trim()
+if ($version -notmatch '^(0|[1-9][0-9]{0,8})(\.(0|[1-9][0-9]{0,8})){2}$') { throw 'Invalid launcher-version.txt' }
 if ($env:OS -ne 'Windows_NT' -or -not [Environment]::Is64BitProcess) {
     throw 'Run this build from 64-bit PowerShell on Windows x64.'
 }
@@ -53,7 +55,7 @@ try {
     $copyright = $notice | Where-Object { $_ -match '^Copyright \(C\) .+$' } | Select-Object -First 1
     if (-not $copyright) { throw 'NOTICE.txt is missing the original author copyright line.' }
     $author = $copyright.Substring('Copyright (C) '.Length).Trim()
-    & "$JdkHome/bin/jpackage.exe" --type app-image --name $name --dest $stage --input $inputDir --icon $launcherIcon --app-version 1.0.0 --vendor $author --copyright $copyright --main-jar launcher.jar --main-class launcher.MainKt --add-modules $modules --jlink-options '--strip-native-commands --strip-debug --no-man-pages --no-header-files --compress=2' --java-options '-Dfile.encoding=UTF-8'
+    & "$JdkHome/bin/jpackage.exe" --type app-image --name $name --dest $stage --input $inputDir --icon $launcherIcon --app-version $version --vendor $author --copyright $copyright --main-jar launcher.jar --main-class launcher.MainKt --add-modules $modules --jlink-options '--strip-native-commands --strip-debug --no-man-pages --no-header-files --compress=2' --java-options '-Dfile.encoding=UTF-8'
     if ($LASTEXITCODE -ne 0) { throw "jpackage failed ($LASTEXITCODE)." }
 
     $image = Join-Path $stage $name

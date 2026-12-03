@@ -88,7 +88,7 @@ try {
         $p=Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -Verb RunAs -WorkingDirectory ([Environment]::SystemDirectory) -ArgumentList @('-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',$encoded) -Wait -PassThru
         $code=$p.ExitCode
     }
-    if ($code -eq 10) { [Console]::WriteLine('更新已安装，请保存工作并自行重启，然后复检。') }
-    elseif ($code -eq 0) { [Console]::WriteLine('Windows Update 报告驱动安装成功。') }
-    else { throw '驱动更新未成功。可在 Windows Update 的更新历史记录中查看详情。' }
+    # Kotlin reads the exit status, never the wording of the diagnostic output.
+    if ($code -eq 0 -or $code -eq 10) { exit $code }
+    throw ('驱动更新未成功（退出码 {0}）。可在 Windows Update 的更新历史记录中查看详情。' -f $code)
 } catch { [Console]::WriteLine("已停止：$($_.Exception.Message)"); exit 1 }

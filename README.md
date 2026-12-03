@@ -6,11 +6,19 @@ VIctory Launcher 是烨染霜华为 **Windows x64** 编写的独立图形启动�
 
 ## 快速开始：使用已有文件
 
-1. **解压启动器。** **v1.0.0 Windows x64 便携包**以「启动器发行页」的附件为准；`Source code` 是源码压缩包，不是可运行版本。将整个目录解压到当前用户可写的位置，双击 `VIctoryLauncher.exe`。便携包自带 Java 运行环境（JRE），不用另装 Java，也不要只复制 EXE。
+1. **解压启动器。** **Windows x64 便携包**以「启动器发行页」的附件为准；`Source code` 是源码压缩包，不是可运行版本。将整个目录解压到当前用户可写的位置，双击 `VIctoryLauncher.exe`。便携包自带 Java 运行环境（JRE），不用另装 Java，也不要只复制 EXE。
 2. **导入两个入口。** 在「下载 → 本地文件」分别选择 `victory.exe` 和 `game_scarlett_master.exe`，也可以选择各自所在的目录。转译器可独立放置，保留它配套的 `fidelityfx` 目录；游戏入口则须与本体数据放在一起。还没有转译器？在同页的「获取转译器」检查版本，确认保存位置后即可下载，启动器会校验 SHA-256。
 3. **进入「启动」。** 两个文件显示「已就绪」后，保留「跟随转译器」即可开始。点击「启动游戏」后，请留意转译器自己的控制台，账户或组件的授权提示仍在那里。启动器识别到游戏窗口后退出；若 180 秒内未能确认窗口，会保留诊断，不会强制结束转译器。
 
 **解压即用：Windows x64 便携包自带 Java 运行环境和 qBittorrent EE。不需要另装 Java、7-Zip 或下载器；首次打开不会自动开始 P2P。** 路径与启动选项保存在 EXE 旁的 `launcher.properties`；升级后若该文件不存在，会优先复制旧用户目录内的配置并保留原件。不要将个人配置随包分发。专用下载器的状态另存于 `%LOCALAPPDATA%\VIctoryLauncher`，不随便携目录迁移。
+
+## 更新启动器
+
+自更新从 **v1.1.0** 开始提供。使用 v1.0.0 的用户请先从发行页下载新版完整便携包，解压到新目录。如需继承便携设置，退出旧版后只将自己的 `launcher.properties` 复制到新版 EXE 旁，不要合并整个目录。
+
+在「关于 → 启动器更新」点击「检查更新」。发现更新的正式版后，可自行决定是否下载。确认后先尝试 GitHub 官方源一次，失败再尝试 gh 代理一次；两次均失败会显示原因。下载的完整便携包必须通过 GitHub 官方提供的 SHA-256 校验。
+
+新版安装在同级的 `VIctoryLauncher-v<版本>` 目录，并复制确认时的启动器设置，不覆盖旧版、游戏文件或存档。目标目录已存在时不会接管或覆盖。暂停更新可复用完整缓存，但未下载完的部分需重新下载。完成后可打开新版目录；退出旧版，再双击新版的 `VIctoryLauncher.exe`。
 
 ## 界面预览
 
@@ -31,10 +39,14 @@ VIctory Launcher 是烨染霜华为 **Windows x64** 编写的独立图形启动�
 
 </details>
 
+## 游戏按键
+
+「启动」页的「游戏按键」可展开完整的键盘与 Xbox 手柄对照表。账户提示按 `A` 时按 `Enter`；游戏窗口在前台时用 `W/A/S/D` 移动、`I/J/K/L` 转动视角。`F1` 是转译器设置，`F3` 切换性能面板。动作仍以游戏画面提示为准。当前键位依据[转译器操作说明](https://github.com/zhaibingye/VIctory-AISpeede/blob/v0.1.31-beta/README.md#操作方法)。
+
 ## 启动参数与设备检查
 
-- **「跟随转译器」不覆盖 F1 偏好。** 以转译器 `.28` 的首次启动为例：Xbox Series S（XSS）、BVH 开启、自动选择超分并使用质量档、插帧关闭、F1 简体中文。换用其他转译器版本时以该版本默认值为准。
-- **DLSS 和 FSR 分开检查。** 显式选择 DLSS 时，启动前还会调用转译器的 `upscaler-check`；显式选择 FSR 时会检查配套 DLL。通过初筛不代表设备一定支持，实际能力由转译器确认。
+- **「跟随转译器」不传对应参数，不覆盖 F1 偏好。** 转译器 [`v0.1.31-beta`](https://github.com/zhaibingye/VIctory-AISpeede/releases/tag/v0.1.31-beta) 在没有 F1 设置时默认使用 Series S、自动质量档超分、关闭插帧；与 `.30` 相比，BVH 改为默认关闭。换用其他版本时以该版本为准。只改超分画质不会隐式切换超分后端。
+- **插帧根据实际渲染设备提供选项。** FSR 固定 2×；通过初筛的 RTX 40 / Ada 另有 DLSS 2×，RTX 50 / Blackwell 可请求 DLSS 2–6×。检测到硬件加速 GPU 调度关闭时不提供手选 DLSS 插帧。显式选择 DLSS 时，启动前用 `upscaler-check` 检查；选择 FSR 时检查配套 DLL。实际可用性和倍率由驱动与转译器确认。
 - **Shader Model 看实际设备，而非 DirectX 版本号。** 默认 D3D12 设备确实报告低于 6.6、且型号可能通过更新改善时，才会询问是否经 Windows Update 安装匹配的较新驱动。不会自动重启；更新驱动也不能突破硬件上限。
 
 ## 可选：P2P 下载器与传输控制
@@ -55,7 +67,7 @@ VIctory Launcher 是烨染霜华为 **Windows x64** 编写的独立图形启动�
 <summary>转译器下载失败或传输中断时</summary>
 
 - 转译器的版本检查包含正式版和预发布版。只有确认版本及保存位置才开始下载，新版与旧版分目录保存。每轮先连接官方源，再尝试 `gh-proxy.com`，最多三轮；仍失败可手动重试或直接导入。仅能访问镜像且没有可信 SHA-256 时会停止安装，不用镜像自己提供的值代替官方校验。
-- HTTP 续传需要服务器支持范围请求且校验标识一致，否则重新下载。下载、校验和解压进度可在后台查看；DLSS 安装器、Windows Update 等外部任务只显示已知阶段，不能强制中断安装。
+- HTTP 续传需要服务器支持范围请求且校验标识一致，否则重新下载。下载、校验和解压进度可在后台查看；安装完成卡会显示确切的安装路径，可以直接打开目录或选用新版本。DLSS 安装器、Windows Update 等外部任务只显示已知阶段，不能强制中断安装。
 - EE 使用本机回环地址的鉴权接口。单个传输任务最多 1000 个连接，下载不限速。在公开种子上，EE 默认断开命中其已知反吸血规则的节点；它不能识别所有伪装客户端，哈希校验也不能证明内容的发布者身份。
 
 </details>
@@ -68,7 +80,7 @@ VIctory Launcher 是烨染霜华为 **Windows x64** 编写的独立图形启动�
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\package.ps1
 ```
 
-这是**本地构建**：校验固定版本的 Temurin JDK 和 EE，使用 Gradle 与 `jpackage` 生成 `dist\VIctoryLauncher\`。公开便携版的干净打包入口和构建材料见[发行构建说明](scripts/public/BUILD.md)；同版本依赖对应源码可在[发行页](https://github.com/zhaibingye/VIctory-AISpeede-Launcher/releases/tag/v1.0.0)取得。不要重新打包自己已经用过的启动器目录。
+这是**本地构建**：校验固定版本的 Temurin JDK 和 EE，使用 Gradle 与 `jpackage` 生成 `dist\VIctoryLauncher\`。公开便携版的干净打包入口和构建材料见[发行构建说明](scripts/public/BUILD.md)；同版本依赖对应源码可在[发行页](https://github.com/zhaibingye/VIctory-AISpeede-Launcher/releases)取得。不要重新打包自己已经用过的启动器目录。
 
 ## 许可与署名
 

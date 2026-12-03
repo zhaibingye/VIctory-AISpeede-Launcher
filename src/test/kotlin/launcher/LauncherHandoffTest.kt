@@ -74,6 +74,92 @@ class LauncherHandoffTest {
         } finally { edt { center.dispose() } }
     }
 
+    @Test fun completionExposesPublishedPathEvenWhenSavingSelectionFails() {
+        val published = Path.of("synthetic").resolve(ENGINE)
+        val entered = CountDownLatch(1); val publish = CountDownLatch(1); val applied = CountDownLatch(1)
+        val center = edt { DownloadCenter({}) }
+        val job = object : ManagedTransfer {
+            override fun run(control: TransferControl, log: (String) -> Unit): Path {
+                entered.countDown(); publish.waitFor(); control.beginCommit(); return published
+            }
+            override fun cancel(purge: Boolean, log: (String) -> Unit) = error("unexpected cleanup")
+        }
+        try {
+            edt { assertTrue(center.start(DownloadKind.ENGINE, "zip", "parent", job) {
+                assertEquals(published, it); assertNull(center.rows.single().installedPath)
+                applied.countDown()
+                error("synthetic configuration write failure")
+            }) }
+            entered.waitFor()
+            edt { assertNull(center.rows.single().installedPath) }
+            publish.countDown(); applied.waitFor()
+            edt {
+                val row = center.rows.single()
+                assertEquals(DownloadPhase.DONE, row.phase)
+                assertEquals(published, row.installedPath)
+                assertContains(row.completion?.warning.orEmpty(), "synthetic configuration write failure")
+                center.dismiss(DownloadKind.ENGINE)
+                assertTrue(center.rows.isEmpty())
+            }
+        } finally { publish.countDown(); edt { center.dispose() } }
+    }
+
+    @Test fun failedPublicationReleasesCommitBarrierAndPermitsScopedCleanup() {
+        val finalizing = CountDownLatch(1); val failMove = CountDownLatch(1); val failed = CountDownLatch(1); val purged = CountDownLatch(1)
+        lateinit var center: DownloadCenter
+        center = edt { DownloadCenter({}, {
+            if (center.rows.singleOrNull()?.phase == DownloadPhase.FAILED) failed.countDown()
+        }) }
+        val job = object : ManagedTransfer {
+            override fun run(control: TransferControl, log: (String) -> Unit): Path {
+                control.beginCommit(); finalizing.countDown(); failMove.waitFor()
+                error("destination was created by another operation")
+            }
+            override fun cancel(purge: Boolean, log: (String) -> Unit) {
+                check(purge); purged.countDown()
+            }
+        }
+        try {
+            edt { assertTrue(center.start(DownloadKind.LAUNCHER, "update", "parent", job) { error("not installed") }) }
+            finalizing.waitFor()
+            edt {
+                assertEquals(DownloadPhase.FINALIZING, center.rows.single().phase)
+                center.cancel(DownloadKind.LAUNCHER, true) { fail("must not authorize mid-commit") }
+            }
+            failMove.countDown(); failed.waitFor()
+            edt {
+                assertNull(center.rows.single().completion)
+                assertTrue(center.rows.single().canCancel(true))
+                center.cancel(DownloadKind.LAUNCHER, true)
+            }
+            purged.waitFor()
+        } finally { failMove.countDown(); edt { center.dispose() } }
+    }
+
+    @Test fun updatePauseDoesNotClaimPartialDownloadCanResume() {
+        val entered = CountDownLatch(1); val paused = CountDownLatch(1)
+        lateinit var center: DownloadCenter
+        center = edt { DownloadCenter({}, {
+            if (center.rows.singleOrNull()?.phase == DownloadPhase.PAUSED) paused.countDown()
+        }) }
+        val job = object : ManagedTransfer {
+            override val keepsPartialProgress = false
+            override fun run(control: TransferControl, log: (String) -> Unit): Path {
+                entered.countDown()
+                while (true) { control.checkpoint(); Thread.sleep(2) }
+            }
+            override fun cancel(purge: Boolean, log: (String) -> Unit) = error("unexpected cleanup")
+        }
+        try {
+            edt { assertTrue(center.start(DownloadKind.LAUNCHER, "update", "parent", job) { error("not installed") }) }
+            entered.waitFor(); edt { center.pause(DownloadKind.LAUNCHER) }; paused.waitFor()
+            val row = edt { center.rows.single() }
+            assertTrue(row.canResume)
+            assertFalse(row.keepsPartialProgress)
+            assertContains(row.message, "不能续传")
+        } finally { edt { center.dispose() } }
+    }
+
     @Test fun pendingPurgeAndExternalJobBothDrainAndFailureReopensForExactRetry() {
         val center = edt { DownloadCenter({}) }
         val entered = CountDownLatch(1); val cleaning = CountDownLatch(1); val releaseCleanup = CountDownLatch(1)

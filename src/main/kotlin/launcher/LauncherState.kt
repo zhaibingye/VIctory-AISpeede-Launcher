@@ -4,6 +4,7 @@ package launcher
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import java.awt.Desktop
 import java.awt.EventQueue
 import java.nio.file.Files
 import java.nio.file.Path
@@ -125,6 +126,13 @@ internal class LauncherState(val lib: Library, val dialogs: HostDialogs, val onE
         private set
     var releaseMessage by mutableStateOf("正在读取 GitHub 发布信息（含预发布）……")
         private set
+    var launcherUpdate by mutableStateOf<LauncherUpdateStatus>(LauncherUpdateStatus.Idle)
+        private set
+    private val updateParent = installDir.parent ?: installDir
+    val canCheckLauncherUpdate get() = launcherUpdate != LauncherUpdateStatus.Checking &&
+        !downloads.closing && !downloads.occupied(DownloadKind.LAUNCHER)
+    val canInstallLauncherUpdate get() = launcherUpdate is LauncherUpdateStatus.Available && canCheckLauncherUpdate
+
     var gpu by mutableStateOf<GpuReport?>(null)
         private set
     var logs by mutableStateOf("")
@@ -136,11 +144,22 @@ internal class LauncherState(val lib: Library, val dialogs: HostDialogs, val onE
     var game by mutableStateOf(lib.game)
         private set
     private var choices by mutableStateOf(options.associateWith { it.selected(lib) })
-    val graphicsHint: String get() {
-        val report = gpu ?: return "设备检测完成后将核对手选后端。"
-        return Graphics.review(report, selected(sr).value, selected(fg).value)
-            ?: "当前选项已通过初筛，最终功能支持由转译器在实际设备上确认。"
-    }
+    private val savedFrame get() = FrameGeneration.from(choices.getValue(fg))
+    private val frameGeneration get() = savedFrame.effective(gpu)
+    val graphicsHint: String get() = buildList {
+        val report = gpu
+        add(if (report == null) "正在检测设备，暂不提供手选插帧后端。"
+            else Graphics.review(report, selected(sr).value, frameGeneration.backend ?: "default")
+                ?: "当前选项已通过初筛，最终功能支持由转译器在实际设备上确认。")
+        val device = report?.frameGenerationGpu
+        if (device?.nvCandidate(true) == true) {
+            if (device.hags == "off") add("DLSS 插帧需要开启 Windows 的硬件加速 GPU 调度；重新检测后可更新选项。")
+            else if (device.maxDlssFrameGeneration > 2) add("DLSS 的 2–6× 为请求倍率，实际倍率由驱动和转译器确认。")
+        }
+        if (report != null && savedFrame != frameGeneration) {
+            add("已保存的「${savedFrame.label}」不适用于本次检测的设备，改为跟随转译器，不覆盖 F1 设置。")
+        }
+    }.joinToString("\n")
 
     private val interactive get() = !disposed && !finishing && !gate.sealed
     private fun ui(action: () -> Unit) {
@@ -260,11 +279,15 @@ internal class LauncherState(val lib: Library, val dialogs: HostDialogs, val onE
         val driver = downloads.occupied(DownloadKind.DRIVER)
         val finishedDriver = waitingOnDriver && !driver
         waitingOnDriver = driver
-        if (finishedDriver && interactive) beginProbe(false)
+        if (finishedDriver && interactive) beginProbe(prompt = false, logResult = true)
     }
     private fun refreshPaths() { destination = lib.destination; engine = lib.engine; game = lib.game }
-    fun selected(opt: Option): Choice = choices[opt] ?: opt.selected(lib)
+    fun selected(opt: Option): Choice = if (opt == fg) frameGeneration.choice else choices.getValue(opt)
+    fun availableChoices(opt: Option): List<Choice> =
+        if (opt == fg) FrameGeneration.entries.filter { it.available(gpu, savedFrame) }.map { it.choice } else opt.choices
+
     fun setOption(opt: Option, choice: Choice) = command {
+        if (choice !in availableChoices(opt)) return@command
         lib.set(opt.key, choice.value); choices = choices + (opt to opt.selected(lib))
     }
     fun choose(engine: Boolean) = command {
@@ -296,8 +319,44 @@ internal class LauncherState(val lib: Library, val dialogs: HostDialogs, val onE
                 { "版本检查失败：${it.message}\n请点击「检查最新版本」手动重试；仍可导入已有文件。" })
         }
     }
+    fun checkLauncherUpdate() = command {
+        if (!canCheckLauncherUpdate) return@command
+        launcherUpdate = LauncherUpdateStatus.Checking
+        background({ LauncherUpdates.check(updateParent) }) { result ->
+            launcherUpdate = result.getOrElse { error ->
+                LauncherUpdateStatus.Failed((error.localizedMessage ?: error).toString()).also { log(it.message) }
+            }
+        }
+    }
+
+    fun installLauncherUpdate() = command {
+        val offer = launcherUpdate as? LauncherUpdateStatus.Available ?: return@command
+        if (!canInstallLauncherUpdate) return@command
+        val update = offer.candidate
+        val target = offer.target
+        if (!dialogs.confirm("安装启动器 v${update.version}？\n\n新版将保存到：\n$target\n\n先尝试 GitHub 官方源一次，失败后尝试 gh 代理一次。校验通过才会安装。旧版、游戏和存档不会被覆盖；新版保留当前启动器设置。",
+            "确认更新启动器")) return@command
+        if (!interactive || launcherUpdate !== offer || !canInstallLauncherUpdate) return@command
+        val job = LauncherUpdateImage(update, lib.portableSettings()).transfer(updateParent)
+        downloads.start(DownloadKind.LAUNCHER, "启动器更新 · v${update.version}", target.toString(), job) { exe ->
+            val installed = LauncherUpdateStatus.Installed(update.version, exe)
+            launcherUpdate = installed
+            log("新版启动器已校验并安装：$exe")
+            if (interactive) status = installed.message
+        }
+    }
+
+    fun openNewLauncherFolder(exe: Path) = command {
+        val installed = (launcherUpdate as? LauncherUpdateStatus.Installed)?.exe == exe ||
+            downloads.rows.any { it.kind == DownloadKind.LAUNCHER && it.installedPath == exe }
+        if (installed) {
+            releaseDirs(exe.parent)
+            Desktop.getDesktop().open(exe.parent.toFile())
+        }
+    }
+
     fun probe() = command { beginProbe(false) }
-    private fun beginProbe(prompt: Boolean) {
+    private fun beginProbe(prompt: Boolean, logResult: Boolean = false) {
         val revision = ++probeRevision
         val exe = lib.engine; gpu = null
         if (!interactive || downloads.occupied(DownloadKind.DRIVER)) return
@@ -305,6 +364,7 @@ internal class LauncherState(val lib: Library, val dialogs: HostDialogs, val onE
             if (revision != probeRevision || exe != lib.engine) return@background
             gpu = result.getOrThrow()
             val report = checkNotNull(gpu)
+            if (logResult) log("重新检测：\n${report.summary}")
             if (interactive && prompt && report.needsRepair && !askedAboutDriver) {
                 askedAboutDriver = true; offerRepair(report)
             }
@@ -320,25 +380,9 @@ internal class LauncherState(val lib: Library, val dialogs: HostDialogs, val onE
         if (!dialogs.confirm("当前显卡报告 Shader Model 低于 6.6。\n是否通过 Windows Update 查找并安装唯一匹配的较新显示驱动？\nWindows 可能请求管理员授权，屏幕可能短暂闪烁。不会自动重启。", "授权驱动更新")) return
         if (!interactive || gpu !== report || downloads.occupied(DownloadKind.DRIVER)) return
         downloads.external(DownloadKind.DRIVER, "检查并更新显示驱动", "Windows Update · ${report.gpu.name}", { meter ->
-            fun stage(name: String, detail: String = "") = meter(TransferMeter("显示驱动", name, detail = detail))
-            stage("重新核对显卡设备")
-            var installed = false
-            var serviceError: String? = null
-            var last = "Windows Update 未确认已安装驱动。"
-            Graphics.repair(report) { line ->
-                log(line)
-                when {
-                    line.startsWith("正在检查 Windows Update") -> stage("检查 Windows Update", line)
-                    line.startsWith("匹配到：") -> stage("等待授权及 Windows Update 服务结果", line)
-                    line == "更新已安装，请保存工作并自行重启，然后复检。" || line == "Windows Update 报告驱动安装成功。" -> installed = true
-                    line.startsWith("已停止：") || line.startsWith("修复操作未完成") || line.startsWith("等待更新被中断") || line.startsWith("无法完成驱动检查") -> serviceError = serviceError ?: line
-                    line.startsWith("重新检测：") -> stage("重新检测显示设备", line)
-                    else -> if (line.isNotBlank()) last = line
-                }
-            }
-            // Graphics.repair also has intentional no-install paths. Only the servicing script's positive
-            // result confirms installation; never infer success (or a percentage) from the function returning.
-            check(installed && serviceError == null) { "Windows Update 未确认驱动安装成功。${serviceError ?: last} 请查看任务记录。" }
+            val result = Graphics.repair(report, { meter(TransferMeter("显示驱动", it)) }, ::log)
+            log(result.message)
+            meter(TransferMeter("显示驱动", "安装完成", detail = result.message))
         }) {} // transferChanged re-probes after the slot is released
     }
 
@@ -348,10 +392,31 @@ internal class LauncherState(val lib: Library, val dialogs: HostDialogs, val onE
         if (downloads.occupied(DownloadKind.ENGINE) || !dialogs.confirm("下载并校验 ${version.name}？\n安装父目录：$dest\n不同版本分开保存，不改写旧版。", "确认转译器下载")) return@command
         if (!interactive || version !== release || dest != lib.destination) return@command
         downloads.start(DownloadKind.ENGINE, "安装转译器 · ${version.tag}", dest.toString(), Releases.transfer(version, dest)) { exe ->
-            if (engineSelection == selection) { lib.set("engine", exe.toString()); refreshPaths(); beginProbe(false) }
-            log("转译器已安装：$exe")
+            log("转译器已校验并安装：$exe")
+            if (interactive) {
+                status = "转译器 ${version.tag} 已安装。"
+                if (engineSelection == selection) selectInstalledEngine(exe)
+            }
         }
     }
+
+    private fun selectInstalledEngine(exe: Path) {
+        require(executable(exe, ENGINE)) { "找不到已安装的转译器：$exe" }
+        lib.set("engine", exe.toString()); refreshPaths(); engineSelection++
+        beginProbe(false)
+    }
+    private fun completedEngine(exe: Path) =
+        downloads.rows.any { it.kind == DownloadKind.ENGINE && it.phase == DownloadPhase.DONE && it.installedPath == exe }
+
+    fun useCompletedEngine(exe: Path) = command {
+        if (!completedEngine(exe)) return@command
+        if (engine != exe || !executable(exe, ENGINE)) selectInstalledEngine(exe)
+        page = Section.HOME
+    }
+    fun openCompletedEngine(exe: Path) = command {
+        if (completedEngine(exe)) Desktop.getDesktop().open(exe.parent.toFile())
+    }
+
     private fun seedSlotFree() = !seeds.activePlan && !seeds.working
     fun installGame() = command {
         val dest = lib.destination; val selection = gameSelection
@@ -452,15 +517,18 @@ internal class LauncherState(val lib: Library, val dialogs: HostDialogs, val onE
         if (!allowed()) return@command
         val report = gpu ?: run { status = "正在检测设备，请稍候。"; return@command }
         if (report.needsRepair) { offerRepair(report); return@command }
-        val exe = checkNotNull(lib.engine); val args = playArguments(lib)
-        val srMode = selected(sr).value; val fgMode = selected(fg).value
-        val warning = Graphics.review(report, srMode, fgMode)
+        val exe = checkNotNull(lib.engine); val gameExe = checkNotNull(lib.game)
+        val frame = frameGeneration
+        val args = playArguments(gameExe, frame, ::selected)
+        val srMode = selected(sr).value
+        val warning = Graphics.review(report, srMode, frame.backend ?: "default")
         if (warning != null) {
-            if (srMode in setOf("dlss", "fsr") || fgMode in setOf("dlss", "fsr")) { dialogs.message(warning); return@command }
+            if (srMode in setOf("dlss", "fsr") || frame.backend in setOf("dlss", "fsr")) { dialogs.message(warning); return@command }
             if (!dialogs.confirm("$warning\n是否使用当前设置，让转译器自行检测？", "未确认设备能力")) return@command
         }
-        if (!allowed() || gpu !== report || !lib.ready || exe != lib.engine || args != playArguments(lib)) return@command
-        play = Play(exe, args, srMode == "dlss", fgMode == "dlss")
+        if (!allowed() || gpu !== report || !lib.ready || exe != lib.engine || gameExe != lib.game ||
+            args != playArguments(gameExe, frameGeneration, ::selected)) return@command
+        play = Play(exe, args, srMode == "dlss", frame.backend == "dlss")
         handoffStatus("启动前正在暂停传输并确认独立下载器已退出……"); beginHandoff()
     }
 

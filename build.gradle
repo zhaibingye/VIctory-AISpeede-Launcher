@@ -4,7 +4,10 @@ plugins {
     id 'application'
 }
 
-version = '1.0.0'
+version = file('src/main/resources/launcher-version.txt').getText('UTF-8').trim()
+if (!(version ==~ /(?:0|[1-9][0-9]{0,8})(?:\.(?:0|[1-9][0-9]{0,8})){2}/)) {
+    throw new GradleException('Invalid stable launcher-version.txt')
+}
 
 kotlin { jvmToolchain(17) }
 application { mainClass = 'launcher.MainKt' }
@@ -50,7 +53,7 @@ tasks.register('verifyPackageInput') {
     doLast {
         def dir = layout.buildDirectory.dir('package-input').get().asFile
         def criticalEntries = [
-            'launcher.jar': ['launcher/MainKt.class', 'tracker.txt', 'ee-ci-runtime.sha256', 'graphics/repair-display.ps1',
+            'launcher.jar': ['launcher/MainKt.class', 'launcher-version.txt', 'tracker.txt', 'ee-ci-runtime.sha256', 'graphics/repair-display.ps1',
                              'donate/wx.png', 'donate/zfb.jpg', 'icons/launcher.svg'],
             'ui-desktop-1.9.1.jar': ['androidx/compose/ui/window/Window_desktopKt.class'],
             'material3-desktop-1.9.0.jar': ['androidx/compose/material3/MaterialThemeKt.class'],

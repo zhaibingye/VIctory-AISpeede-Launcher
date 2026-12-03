@@ -58,6 +58,11 @@ class TorrentPartsTest {
                             if (p in failStart) throw IOException("synthetic disk error")
                             r.state = if (r.metadata) "downloading" else "metaDL"
                         }
+                        "torrents/recheck" -> {
+                            val row = rows.getValue(p!!)
+                            check(row.state == "error" || row.state == "missingFiles")
+                            row.state = "checkingDL"
+                        }
                         "torrents/delete" -> {
                             check(args["deleteFiles"] == "false"); check(rows.getValue(p!!).deletes == -1)
                             rows.getValue(p).deletes = 2
@@ -69,6 +74,7 @@ class TorrentPartsTest {
                                     rows.remove(key); listOf(".fastresume", ".torrent").forEach { Files.deleteIfExists(backup.resolve("${hashes[key]}$it")) }; continue
                                 }
                                 if (!resumed) continue
+                                if (r.state == "checkingDL") r.state = "stoppedDL"
                                 if (r.state == "metaDL" && key !in hold) { r.metadata = true; r.state = "stoppedDL" }
                                 if (r.state == "downloading") {
                                     Files.write(file(key), ByteArray(if (key in finish) 100 else 12))
@@ -178,6 +184,36 @@ class TorrentPartsTest {
             assertIs<PairDormant>(run(job)); check(opens == 2 && Files.notExists(folder(target)))
             check(calls.count { it == "torrents/start" to sibling } == 1) // ready sibling never restarted
         }
+    }
+
+    @Test fun repeatedNativeErrorNeedsScopedResumeAfterOneRecheck() = fixture {
+        val target = SeedPart.GAME; val sibling = SeedPart.ARCHIVE; val job = job()
+        var stage = 0
+        hook = {
+            check(polls < 24) { "a repeated error must not enter an automatic recheck loop" }
+            val state = rows[target]?.state
+            when (stage) {
+                0 -> if (state == "downloading" && Files.exists(file(sibling))) {
+                    rows.getValue(target).state = "error"; stage++
+                }
+                1 -> if (state == "downloading") {
+                    rows.getValue(target).state = "missingFiles"; stage++
+                }
+                2 -> if (PartAction.RESUME in job.partStates().getValue(target).actions) {
+                    check(calls.count { it == "torrents/recheck" to target } == 1)
+                    check(rows.getValue(sibling).state == "downloading")
+                    check(job.requestPart(target, PartAction.RESUME)); stage++
+                }
+                3 -> if (state == "downloading") {
+                    check(calls.count { it == "torrents/recheck" to target } == 2)
+                    check(job.requestPart(target, PartAction.PAUSE))
+                    finish.add(sibling); stage++
+                }
+            }
+        }
+        assertIs<PairDormant>(run(job))
+        check(stage == 4 && opens == 1 && closes == 1)
+        check(calls.count { it == "torrents/start" to sibling } == 1 && Files.size(file(sibling)) == 100L)
     }
 
     @Test fun asynchronousDeleteDoesNotReclaimAChangedFileOrBlockCommands() = fixture {

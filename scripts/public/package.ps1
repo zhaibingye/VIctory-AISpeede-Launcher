@@ -1,7 +1,7 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-Create ONLY the full public v1.0.0 Windows x64 ZIP. No dist input, network fetch, installer or launcher run.
+Create ONLY the full public Windows x64 ZIP. No dist input, network fetch, installer or launcher run.
 .NOTES
 Run from a trusted checkout/cache using 64-bit PowerShell, x64 MSVC + Windows SDK, tar.exe,
 .build-tools/downloads/OpenJDK17U-jdk_x64_windows_hotspot_17.0.21.1_2.zip (see ../prepare-jdk.ps1),
@@ -18,7 +18,12 @@ foreach ($key in 'PortableZip','RawArtifact','VSIX','SevenZip') {
     if ($value) { Set-Variable -Name $key -Value $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($value) }
 }
 $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
-$name = 'VIctoryLauncher'; $zipName = "$name-v1.0.0-windows-x64.zip"
+$name = 'VIctoryLauncher'
+$versionFile = "$root/src/main/resources/launcher-version.txt"
+Assert-PlainPath $versionFile
+$version = [IO.File]::ReadAllText($versionFile).Trim()
+if ($version -notmatch '^(0|[1-9][0-9]{0,8})(\.(0|[1-9][0-9]{0,8})){2}$') { throw 'Invalid launcher-version.txt' }
+$zipName = "$name-v$version-windows-x64.zip"
 $dest = "$root/build/public-release/$zipName"
 if ($env:OS -ne 'Windows_NT' -or ![Environment]::Is64BitProcess) { throw 'Requires 64-bit Windows PowerShell on x64.' }
 Assert-PlainPath $dest
@@ -55,7 +60,7 @@ function Require-SameList([string[]]$Expected, [string[]]$Actual, $label) {
     if ($diff) { throw "Unexpected $label inventory: $($diff | Out-String)" }
 }
 $jdkModules = 'java.desktop,java.compiler,java.instrument,java.sql,java.net.http,jdk.crypto.ec,jdk.unsupported,jdk.charsets,jdk.localedata,jdk.accessibility'
-$resources = @('ee-ci-runtime.sha256','tracker.txt','donate/wx.png','donate/zfb.jpg','graphics/repair-display.ps1','icons/launcher.svg')
+$resources = @('launcher-version.txt','ee-ci-runtime.sha256','tracker.txt','donate/wx.png','donate/zfb.jpg','graphics/repair-display.ps1','icons/launcher.svg')
 $helpers = @('gpu-probe.exe','launch-game.exe','private-qbit.dll')
 $notices = @('Apache-2.0.txt','JVM-SOURCES.tsv','kotlin-boost_LICENSE.txt','kotlin-COPYRIGHT.txt','kotlin-guava_license.txt','kotlin-gwt_license.txt','kotlin-threetenbp_license.txt','kotlinx-atomicfu-NOTICE.txt','kotlinx-coroutines-NOTICE.txt','kotlinx-serialization-NOTICE.txt','qBittorrent-AUTHORS.txt','qBittorrent-COPYING.GPLv2.txt','qBittorrent-COPYING.GPLv3.txt','qBittorrent-COPYING.txt','README.txt','skia-LICENSE.txt','skiko-NOTICE.txt','SOURCES.md') + @(
     'd3d12allocator-LICENSE.txt','expat-COPYING.txt','harfbuzz-COPYING.txt','icu-LICENSE.txt','libjpeg-turbo-LICENSE.md','libjpeg-turbo-README.ijg','libpng-LICENSE.txt','libwebp-COPYING.txt','libwebp-PATENTS.txt','README.txt','skia-expat-adapter-LICENSE.txt','skia-harfbuzz-adapter-LICENSE.txt','skia-wuffs-adapter-LICENSE.txt','zlib-LICENSE.txt' | ForEach-Object { "skia/$_" }
@@ -110,7 +115,7 @@ try {
     $copyright = Get-Content -LiteralPath "$root/NOTICE.txt" -Encoding UTF8 | Where-Object { $_ -match '^Copyright \(C\) .+$' } | Select-Object -First 1
     if (!$copyright) { throw 'Missing author notice.' }
     $author = $copyright.Substring('Copyright (C) '.Length).Trim()
-    & "$jdk/bin/jpackage.exe" --type app-image --name $name --dest "$work/image" --input $inputDir --icon "$work/V.ico" --app-version 1.0.0 --vendor $author --copyright $copyright --main-jar launcher.jar --main-class launcher.MainKt --add-modules $jdkModules --jlink-options '--strip-native-commands --strip-debug --no-man-pages --no-header-files --compress=2' --java-options '-Dfile.encoding=UTF-8'
+    & "$jdk/bin/jpackage.exe" --type app-image --name $name --dest "$work/image" --input $inputDir --icon "$work/V.ico" --app-version $version --vendor $author --copyright $copyright --main-jar launcher.jar --main-class launcher.MainKt --add-modules $jdkModules --jlink-options '--strip-native-commands --strip-debug --no-man-pages --no-header-files --compress=2' --java-options '-Dfile.encoding=UTF-8'
     if ($LASTEXITCODE) { throw 'jpackage failed.' }
     foreach ($rel in $helpers) { Copy-Plain "$project/build/native/$rel" "$image/tools/$rel" }
     foreach ($rel in $allRuntime) { Copy-Plain "$eeStage/$rel" "$image/tools/$rel" }

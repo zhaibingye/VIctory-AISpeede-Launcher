@@ -1,4 +1,4 @@
-"""Assemble the two Windows v1.0.0 source assets from reviewed local files, offline.
+"""Assemble the two Windows source assets from reviewed local files, offline.
 
 Python 3.11+. No recursive globs, network, compiler, git, upload or CI-log input.
 Stage the dependency component directories under build/public-release-sources/
@@ -19,7 +19,6 @@ import zipfile
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 OUT = ROOT / 'build/public-release-sources'
-BASE = 'VIctoryLauncher-v1.0.0-windows-x64'
 CHUNK = 1024 * 1024
 
 
@@ -124,8 +123,12 @@ def main():
     options.add_argument('--check', action='store_true')
     args = parser.parse_args()
     plain(OUT).mkdir(parents=True, exist_ok=True)
-    archives = dict(zip((f'{BASE}-launcher-source.zip', f'{BASE}-dependency-sources.zip'), inventory()))
-    receipt = f'{BASE}-source-checksums.txt'
+    version = plain(ROOT / 'src/main/resources/launcher-version.txt').read_text(encoding='utf-8').strip()
+    if not re.fullmatch(r'(0|[1-9][0-9]{0,8})(\.(0|[1-9][0-9]{0,8})){2}', version):
+        parser.error('invalid launcher-version.txt')
+    base = f'VIctoryLauncher-v{version}-windows-x64'
+    archives = dict(zip((f'{base}-launcher-source.zip', f'{base}-dependency-sources.zip'), inventory()))
+    receipt = f'{base}-source-checksums.txt'
     for name in (*archives, receipt):
         path = plain(OUT / name)
         if path.exists() and not args.replace and not args.check:

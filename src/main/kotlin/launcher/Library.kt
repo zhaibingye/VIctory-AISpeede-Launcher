@@ -2,6 +2,7 @@
 package launcher
 
 import java.io.IOException
+import java.io.StringWriter
 import java.nio.file.*
 import java.util.Properties
 
@@ -51,6 +52,16 @@ internal class Library {
     val game get() = pathFrom(get("game"))
     val destination get() = pathFrom(get("destination"))?.takeIf { Files.isDirectory(it) } ?: installDir
     val ready get() = executable(engine, ENGINE) && executable(game, GAME)
+
+    /** Captured on the EDT when the user approves an update; never copies private task state. */
+    fun portableSettings(): ByteArray {
+        val props = Properties()
+        for (key in listOf("engine", "game", "destination") + options.map { it.key }) {
+            p.getProperty(key)?.let { props.setProperty(key, it) }
+        }
+        return StringWriter().also { props.store(it, "VIctoryLauncher") }.toString().toByteArray(Charsets.UTF_8)
+    }
+
     fun set(key: String, value: String) {
         if (get(key) == value) return
         val updated = Properties().apply { putAll(p); setProperty(key, value) }
@@ -64,28 +75,60 @@ internal class Option(val key: String, val label: String, vararg choices: Pair<S
     val choices = choices.map { Choice(it.first, it.second) }
     fun selected(lib: Library) = choices.firstOrNull { it.value == lib.get(key) } ?: choices.first()
 }
-internal val console = Option("console", "主机模式", "default" to "跟随转译器（XSS）", "series-s" to "Xbox Series S", "series-x" to "Xbox Series X")
-internal val bvh = Option("bvh", "BVH 光线追踪", "default" to "跟随转译器（开）", "1" to "开启", "0" to "关闭")
-internal val sr = Option("sr", "超分辨率", "default" to "跟随转译器（自动）", "auto" to "自动选择", "dlss" to "NVIDIA DLSS", "fsr" to "AMD FSR", "off" to "关闭")
-internal val quality = Option("quality", "超分画质", "default" to "跟随转译器（质量）", "quality" to "质量", "balanced" to "均衡", "performance" to "性能", "dlaa" to "原生分辨率抗锯齿")
-internal val fg = Option("fg", "插帧", "default" to "跟随转译器（关）", "off" to "关闭", "auto" to "自动 · 2×", "dlss" to "DLSS · 2×", "fsr" to "FSR · 2×")
-internal val language = Option("language", "F1 菜单语言", "default" to "跟随转译器（简体中文）", "zh-CN" to "简体中文", "en" to "English")
+private const val INHERIT = "default"
+private const val INHERIT_LABEL = "跟随转译器"
+private val inherited = INHERIT to INHERIT_LABEL
+internal val console = Option("console", "主机模式", inherited, "series-s" to "Xbox Series S", "series-x" to "Xbox Series X")
+internal val bvh = Option("bvh", "BVH 光线追踪", inherited, "1" to "开启", "0" to "关闭")
+internal val sr = Option("sr", "超分辨率", inherited, "auto" to "自动选择", "dlss" to "NVIDIA DLSS", "fsr" to "AMD FSR", "off" to "关闭")
+internal val quality = Option("quality", "超分画质", inherited, "quality" to "质量", "balanced" to "均衡", "performance" to "性能", "dlaa" to "原生分辨率抗锯齿")
+
+internal enum class FrameGeneration(val key: String, val label: String, val backend: String? = null, val multiplier: Int = 0) {
+    FOLLOW(INHERIT, INHERIT_LABEL),
+    FSR("fsr", "FSR · 2×", "fsr", 2),
+    DLSS_2("dlss", "DLSS · 2×", "dlss", 2), // preserve existing launcher.properties value
+    DLSS_3("dlss-3", "DLSS · 3×", "dlss", 3),
+    DLSS_4("dlss-4", "DLSS · 4×", "dlss", 4),
+    DLSS_5("dlss-5", "DLSS · 5×", "dlss", 5),
+    DLSS_6("dlss-6", "DLSS · 6×", "dlss", 6),
+    LEGACY_OFF("off", "关闭（旧设置）"),
+    LEGACY_AUTO("auto", "自动 · 2×（旧设置）", "auto", 2);
+
+    val choice get() = Choice(key, label)
+    fun available(report: GpuReport?, saved: FrameGeneration): Boolean = when (this) {
+        FOLLOW -> true
+        FSR -> report?.frameGenerationGpu != null
+        LEGACY_OFF, LEGACY_AUTO -> saved == this // do not silently change old explicit selections
+        else -> multiplier <= (report?.frameGenerationGpu?.maxDlssFrameGeneration ?: 0)
+    }
+    fun effective(report: GpuReport?) = if (available(report, this)) this else FOLLOW
+
+    companion object {
+        fun from(choice: Choice) = entries.firstOrNull { it.key == choice.value } ?: FOLLOW
+    }
+}
+
+internal val fg = Option("fg", "插帧", *FrameGeneration.entries.map { it.key to it.label }.toTypedArray())
+internal val language = Option("language", "F1 菜单语言", inherited, "zh-CN" to "简体中文", "en" to "English")
 internal val options = listOf(console, bvh, sr, quality, fg, language)
-internal fun playArguments(lib: Library): List<String> = buildList {
-    require(lib.ready) { "请先选择有效的转译器和游戏入口。" }
-    addAll(listOf("play", lib.game.toString()))
-    fun arg(opt: Option, key: String) { val v = opt.selected(lib).value; if (v != "default") addAll(listOf(key, v)) }
-    arg(console, "--console"); arg(sr, "--upscaler")
-    if (sr.selected(lib).value != "off") arg(quality, "--dlss")
-    when (val value = fg.selected(lib).value) {
-        "default" -> Unit
-        "off" -> addAll(listOf("--set", "VICTORY_MENU_FRAMEGEN=0"))
-        else -> addAll(listOf("--framegen", "2", "--fg-type", value))
+
+internal fun playArguments(game: Path, frame: FrameGeneration, selected: (Option) -> Choice): List<String> = buildList {
+    addAll(listOf("play", game.toString()))
+    fun explicit(opt: Option) = selected(opt).value.takeUnless { it == INHERIT }
+    explicit(console)?.let { addAll(listOf("--console", it)) }
+    val upscaler = explicit(sr)
+    upscaler?.let { addAll(listOf("--upscaler", it)) }
+    explicit(quality)?.let {
+        when (upscaler) {
+            null -> addAll(listOf("--set", "VICTORY_DLSS_MODE=$it")) // --dlss alone forces the backend
+            "off" -> Unit
+            else -> addAll(listOf("--dlss", it))
+        }
     }
-    for ((opt, env) in listOf(bvh to "VICTORY_BVH_BUILDER", language to "VICTORY_F1_LANGUAGE")) {
-        val value = opt.selected(lib).value
-        if (value != "default") addAll(listOf("--set", "$env=$value"))
-    }
+    if (frame.backend != null) addAll(listOf("--framegen", frame.multiplier.toString(), "--fg-type", frame.backend))
+    else if (frame == FrameGeneration.LEGACY_OFF) addAll(listOf("--set", "VICTORY_MENU_FRAMEGEN=0"))
+    explicit(bvh)?.let { addAll(listOf("--set", "VICTORY_BVH_BUILDER=$it")) }
+    explicit(language)?.let { addAll(listOf("--set", "VICTORY_F1_LANGUAGE=$it")) }
 }
 
 internal fun configuredFolder(key: String, fallback: Path, engine: Path?): Path {

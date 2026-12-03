@@ -95,7 +95,7 @@ private val destinations=mapOf(Section.HOME to Destination("启动",Mark.PLAY,"L
         }
         Spacer(Modifier.weight(1f)); HorizontalDivider(color=Line); Spacer(Modifier.height(12.dp))
         if(compact) Text("x64",Modifier.align(Alignment.CenterHorizontally),fontSize=12.sp,color=Muted)
-        else Column(Modifier.padding(horizontal=8.dp)) { Eyebrow("DESKTOP EDITION"); Body("Windows x64  ·  v1.0.0") }
+        else Column(Modifier.padding(horizontal=8.dp)) { Eyebrow("DESKTOP EDITION"); Body("Windows x64  ·  v${LauncherUpdates.current}") }
     }
 }
 @Composable private fun LogDialog(app:LauncherState) {

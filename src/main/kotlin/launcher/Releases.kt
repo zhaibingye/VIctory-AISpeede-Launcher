@@ -8,6 +8,7 @@ import com.google.gson.JsonParser
 import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.InterruptedIOException
 import java.net.URI
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets.UTF_8
@@ -28,6 +29,8 @@ object Releases {
     private const val API = "https://api.github.com/repos/$REPO/releases"
     private const val DOWNLOAD = "https://github.com/$REPO/releases/download"
     private const val PROXY = "https://gh-proxy.com/"
+    private const val CONNECT_TIMEOUT = 5_000
+    private const val READ_TIMEOUT = 4_000
     private val windowsZip = Regex("(?:^|[-_.])(?:(?:windows|win)[-_](?:x64|amd64|x86_64)|win64)\\.zip$", RegexOption.IGNORE_CASE)
     private val hexDigest = Regex("[0-9a-fA-F]{64}")
     private val reserved = Regex("CON|PRN|AUX|NUL|CONIN\\$|CONOUT\\$|CLOCK\\$|(?:COM|LPT)[0-9¹²³]", RegexOption.IGNORE_CASE)
@@ -94,9 +97,13 @@ object Releases {
         control.checkpoint()
         var proof = release.officialProof
         proof?.digest?.let { return it }
-        // Upstream's published .28 SHA256SUMS.txt, pinned for mirror-only connections.
-        if (release.tag == "v0.1.28-beta" && release.name == "Victory-AISpeed-XSS-beta.0.1.28-windows-x64.zip")
-            return "2446c8d0236714d16555bb8df43f0ad7b2906e19ccec694f6bf36dfabeb7a77a"
+        // Fixed official asset digests. A mirror alone cannot establish a new pin.
+        when (release.tag to release.name) {
+            "v0.1.31-beta" to "Victory-AISpeed-XSS-beta.0.1.31-windows-x64.zip" ->
+                return "e03ae2dec8c0413cd0cf1b3f20914bfe855f575c5a42b3878bda66db5485ba5d"
+            "v0.1.28-beta" to "Victory-AISpeed-XSS-beta.0.1.28-windows-x64.zip" ->
+                return "2446c8d0236714d16555bb8df43f0ad7b2906e19ccec694f6bf36dfabeb7a77a"
+        }
         return attempts("确认官方校验值", log, control) { proxy, source ->
             control.report(TransferMeter(release.name, "确认官方 SHA-256", detail = source))
             // A proxy can replace BOTH a ZIP and its checksum. Only official TLS responses
@@ -140,37 +147,52 @@ object Releases {
     }
 
     internal fun <T> attempts(label: String, log: (String) -> Unit, control: TransferControl? = null,
-                              action: (proxy: Boolean, source: String) -> T): T {
+                              rounds: Int = 3, action: (proxy: Boolean, source: String) -> T): T {
         var last: IOException? = null
-        repeat(3) { round ->
+        val failures = mutableListOf<String>()
+        repeat(rounds) { round ->
             for (proxy in listOf(false, true)) {
-                control?.checkpoint()
-                if (Thread.currentThread().isInterrupted) fail("Interrupted")
-                val source = "${if (proxy) "gh-proxy.com" else "GitHub"} (${round + 1}/3)"
+                checkRequest(control)
+                val source = "${if (proxy) "gh-proxy.com" else "GitHub"} (${round + 1}/$rounds)"
                 log("$label: $source")
                 try { return action(proxy, source) } catch (e: IOException) {
                     control?.checkpoint()
                     last = e
+                    failures += "$source：${e.message}"
                     log("$label: ${e.message}")
                 }
             }
         }
-        throw IOException("$label：官方源与镜像均已重试三轮，请手动重试。\n${last?.message}", last)
+        val summary = if (rounds == 1) "GitHub 官方源与 gh 代理各尝试一次，均未成功。"
+                      else "官方源与镜像均已重试三轮，请手动重试。"
+        throw IOException("$label：$summary\n${if (rounds == 1) failures.joinToString("\n") else last?.message}", last)
     }
+
+    internal fun <T> officialJson(url: String, open: (URI) -> HttpsURLConnection, decode: (JsonObject) -> T): T =
+        request(url, proxy = false, json = true, open = open) { input ->
+            parseJson(input) { decode(it.asJsonObject) }
+        }
 
     private fun <T> request(url: String, proxy: Boolean, json: Boolean = false, control: TransferControl? = null,
                             open: (URI) -> HttpsURLConnection = ::connect, body: (InputStream) -> T): T =
         exchange(url, proxy, json, control, emptyMap(), open) { c, status ->
             if (status != 200) fail("HTTP $status from ${c.url.host}")
-            c.inputStream.use { input ->
-                if (control == null) body(input) else body(object : FilterInputStream(input) {
-                    override fun read(b: ByteArray, off: Int, len: Int): Int {
-                        control.checkpoint()
-                        return super.read(b, off, len)
-                    }
-                })
-            }
+            object : FilterInputStream(c.inputStream) {
+                override fun read(): Int {
+                    checkRequest(control)
+                    return super.read()
+                }
+                override fun read(b: ByteArray, off: Int, len: Int): Int {
+                    checkRequest(control)
+                    return super.read(b, off, len)
+                }
+            }.use(body)
         }
+
+    private fun checkRequest(control: TransferControl?) {
+        control?.checkpoint()
+        if (Thread.currentThread().isInterrupted) throw InterruptedIOException("GitHub request interrupted")
+    }
 
     internal fun connect(uri: URI) = uri.toURL().openConnection() as HttpsURLConnection
 
@@ -182,20 +204,22 @@ object Releases {
             val host = uri.host?.lowercase(Locale.ROOT)
             if (uri.scheme != "https" || uri.userInfo != null || uri.port !in setOf(-1, 443) ||
                 (host !in githubHosts && !(proxy && host == "gh-proxy.com"))) fail("Untrusted HTTP redirect")
-            control?.checkpoint()
+            checkRequest(control)
             val c = open(uri)
             try {
                 c.instanceFollowRedirects = false
                 c.useCaches = false
-                c.connectTimeout = if (control == null) 15_000 else 5_000
-                c.readTimeout = if (control == null) 60_000 else 4_000
+                // A startup metadata lookup is also drained on exit. Do not leave it with a
+                // longer uninterruptible socket wait just because it has no transfer row.
+                c.connectTimeout = CONNECT_TIMEOUT
+                c.readTimeout = READ_TIMEOUT
                 if (control != null) c.setRequestProperty("Accept-Encoding", "identity")
                 for ((key, value) in headers) c.setRequestProperty(key, value)
                 c.setRequestProperty("User-Agent", "Victory-AISpeede-Launcher")
                 c.setRequestProperty("Accept", if (json) "application/vnd.github+json" else "application/octet-stream")
                 if (json) c.setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
                 val status = c.responseCode
-                control?.checkpoint()
+                checkRequest(control)
                 when (status) {
                     301, 302, 303, 307, 308 -> {
                         val next = c.getHeaderField("Location") ?: fail("Missing redirect location")
@@ -217,8 +241,9 @@ object Releases {
         if (it.size > limit) fail("Response too large")
     }
     private fun JsonObject.string(key: String): String? = get(key)?.takeUnless { it is JsonNull }?.asString
-    private fun JsonObject.sha256(): String? = string("digest")?.takeIf { it.startsWith("sha256:", ignoreCase = true) }
+    internal fun sha256Digest(value: String?): String? = value?.takeIf { it.startsWith("sha256:", ignoreCase = true) }
         ?.substringAfter(':')?.takeIf(hexDigest::matches)?.lowercase(Locale.ROOT)
+    private fun JsonObject.sha256(): String? = sha256Digest(string("digest"))
     private fun segment(s: String) = URLEncoder.encode(s, UTF_8).replace("+", "%20")
     internal fun assetUrl(release: Release, name: String) = "$DOWNLOAD/${segment(release.tag)}/${segment(name)}"
     private fun fail(message: String): Nothing = throw IOException(message)

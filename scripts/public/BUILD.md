@@ -18,6 +18,8 @@ The import audit runs MSVC `dumpbin /dependents` on **all** 22 EE/Qt PE files in
 
 ## Clean staging and tests
 
+Set `src/main/resources/launcher-version.txt` before a new release. Gradle, both packagers, and About use this version. To make a new portable release visible to the in-app updater, publish a stable GitHub release tagged `v<version>` with `VIctoryLauncher-v<version>-windows-x64.zip` and a GitHub-reported SHA-256 digest. The archive has the single `VIctoryLauncher/` root and its `app/launcher.jar` must embed the matching version. Do not include `launcher.properties` or per-user state.
+
 From the source root (no account, publish, application or network access during packaging):
 
 ```powershell
@@ -27,7 +29,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\public\package
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\public\checks\test-offline.ps1
 ```
 
-Preflight verifies pinned runtime inputs, staging inventory and PE dependencies; it never creates a release ZIP. The regular build uses a unique clean `build/public-*` directory for sources, Gradle project, the pinned JDK, native compilation, `jpackage` image and payload staging. It verifies the runtime manifest INSIDE `launcher.jar`, exact package inventory, and SHA-256 of every finished ZIP member, then moves the verified ZIP into `build/public-release/VIctoryLauncher-v1.0.0-windows-x64.zip` **without overwriting**. Existing releases must be moved aside manually. The offline regression uses only a disposable extract/isolated local state; it checks the launcher's own EE verification without launching EE, game or UI. This procedure reproduces the inputs and contents; timestamps, toolchain metadata and ZIP hash are not claimed to be byte-for-byte deterministic across builds.
+Preflight verifies pinned runtime inputs, staging inventory and PE dependencies; it never creates a release ZIP. The regular build uses a unique clean `build/public-*` directory for sources, Gradle project, the pinned JDK, native compilation, `jpackage` image and payload staging. It verifies the runtime manifest INSIDE `launcher.jar`, exact package inventory, and SHA-256 of every finished ZIP member, then moves the verified ZIP into `build/public-release/VIctoryLauncher-v<version>-windows-x64.zip` **without overwriting**. Existing releases must be moved aside manually. The offline regression uses only a disposable extract/isolated local state; it checks the launcher's own EE verification without launching EE, game or UI. This procedure reproduces the inputs and contents; timestamps, toolchain metadata and ZIP hash are not claimed to be byte-for-byte deterministic across builds.
 
 ## Surviving Actions retention (no downloader step for users)
 

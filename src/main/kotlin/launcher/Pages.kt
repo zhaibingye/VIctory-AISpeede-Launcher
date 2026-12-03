@@ -11,6 +11,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import java.awt.Desktop
@@ -55,9 +56,10 @@ import java.nio.file.Path
             if(ready) Action("管理文件",{ app.page=Section.DOWNLOADS })
         }
     }
+    GameControls()
     Panel("启动参数",Mark.SLIDERS) {
-        Body("“跟随转译器”保留 F1 偏好；括号内是 .28 版首次启动的默认值。")
-        Tiles(options,480.dp) { opt -> OptionMenu(opt,app.selected(opt)) { app.setOption(opt,it) } }
+        Body("「跟随转译器」不会传入对应参数，由转译器读取 F1 设置和本版本默认值。插帧与超分独立。")
+        Tiles(options,480.dp) { opt -> OptionMenu(opt,app.selected(opt),app.availableChoices(opt)) { app.setOption(opt,it) } }
         Surface(shape=RoundedCornerShape(10.dp),color=Mist) { Body(app.graphicsHint,Modifier.fillMaxWidth().padding(11.dp)) }
     }
     val r=app.gpu
@@ -74,7 +76,41 @@ import java.nio.file.Path
         }
     }
 }
-@Composable private fun OptionMenu(opt:Option,selected:Choice,select:(Choice)->Unit) {
+// VIctory v0.1.31-beta README: keyboard emulates the Xbox pad; context-specific game
+// actions still follow the on-screen prompts, not a launcher-defined remapping.
+private val gameKeys = listOf(
+    "W / A / S / D" to "左摇杆 · 前 / 左 / 后 / 右移动",
+    "I / J / K / L" to "右摇杆 · 上 / 左 / 下 / 右转视角",
+    "Enter / Backspace" to "A / B · 通常用于确认 / 返回",
+    "X / Y" to "手柄 X / Y",
+    "↑ / ↓ / ← / →" to "十字方向键",
+    "Q / E" to "左 / 右肩键（LB / RB）",
+    "Z / C" to "左 / 右扳机（LT / RT）",
+    "F / H" to "按下左 / 右摇杆（LS / RS）",
+    "Esc / Tab" to "菜单键（Menu）/ 视图键（View）"
+)
+
+@Composable private fun GameControls() {
+    var expanded by remember { mutableStateOf(false) }
+    Panel("游戏按键", Mark.PLAY, "键盘 ↔ Xbox 手柄") {
+        Body("让游戏窗口保持在前台。账户提示要求按手柄 A 时，键盘按 Enter 即可确认。")
+        Tiles(if (expanded) gameKeys else gameKeys.take(3), 540.dp) { (keys, action) ->
+            Column(Modifier.fillMaxWidth().background(Mist, RoundedCornerShape(10.dp)).padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(keys, color = Accent, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                Body(action, color = Ink)
+            }
+        }
+        Body("在游戏中：F1 打开转译器设置，F3 切换性能面板。")
+        if (expanded) {
+            Body("F1 菜单：↑ / ↓ 选择，← / → 修改，Enter 执行，F1 或 Esc 关闭。")
+            Body("鼠标捕获默认关闭。可在 F1 中开启「捕获鼠标」，保存并重启游戏。Alt+Tab 可释放光标；鼠标不会模拟右摇杆，游戏不响应鼠标时请用 I / J / K / L。")
+        }
+        Action(if (expanded) "收起完整键位" else "查看完整键位", { expanded = !expanded }, symbol = Mark.CHEVRON)
+    }
+}
+
+@Composable private fun OptionMenu(opt:Option,selected:Choice,choices:List<Choice>,select:(Choice)->Unit) {
     var expanded by remember { mutableStateOf(false) }
     Column(verticalArrangement=Arrangement.spacedBy(5.dp)) {
         Text(opt.label,color=Muted,fontSize=13.sp,fontWeight=FontWeight.Medium)
@@ -85,7 +121,7 @@ import java.nio.file.Path
                 Text(selected.label,Modifier.weight(1f),fontSize=14.sp,color=Ink);Symbol(Mark.CHEVRON,Modifier.size(15.dp))
             }
             DropdownMenu(expanded,{ expanded=false },containerColor=Paper) {
-                opt.choices.forEach { value -> DropdownMenuItem(text={ Text(value.label,color=if(value==selected) Accent else Ink) },
+                choices.forEach { value -> DropdownMenuItem(text={ Text(value.label,color=if(value==selected) Accent else Ink) },
                     trailingIcon={ if(value==selected) Symbol(Mark.CHECK,Modifier.size(16.dp)) },onClick={ expanded=false;select(value) }) }
             }
         }
@@ -96,8 +132,8 @@ import java.nio.file.Path
     val gameBusy=app.downloads.slotInUse(DownloadKind.GAME)
     val count=listOf(executable(app.engine,ENGINE),executable(app.game,GAME)).count { it }
     Hero("02   /   LIBRARY", "下载中心", "查看后台任务与进度。已有文件可直接导入；开始下载前会再次确认保存位置。")
-    SeedingCard(app, gameBusy)
     DownloadTasks(app)
+    SeedingCard(app, gameBusy)
     Panel("本地文件",Mark.BOX,"$count / 2 已就绪") {
         Tiles(listOf(true,false)) { engine ->
             if(engine) FileTile("转译器",ENGINE,app.engine) { app.choose(true) }
@@ -165,7 +201,24 @@ private data class Place(val name:String,val description:String,val icon:Mark,va
     fun external(action:()->Unit) { try { action() } catch(e:Exception) { app.dialogs.message(e.message ?: e.toString()) } }
     fun link(url:String)=external { Desktop.getDesktop().browse(URI(url)) }
     Hero("04   /   PROJECT", "关于 VIctory", "为 VIctory-AISpeede 打造的 Windows 桌面启动器。")
-    Panel("项目与作者",Mark.INFO,"v1.0.0") {
+    Panel("启动器更新", Mark.DOWN, "当前 v${LauncherUpdates.current}") {
+        val task = app.downloads.rows.firstOrNull { it.kind == DownloadKind.LAUNCHER }
+        val update = app.launcherUpdate
+        if (task == null || (task.phase == DownloadPhase.DONE && update !is LauncherUpdateStatus.Installed)) {
+            SelectionContainer { Body(update.message) }
+        }
+        Actions {
+            Action(if (update == LauncherUpdateStatus.Checking) "正在检查……" else "检查更新", app::checkLauncherUpdate,
+                enabled = app.canCheckLauncherUpdate, primary = !app.canInstallLauncherUpdate, symbol = Mark.DOWN)
+            if (app.canInstallLauncherUpdate) Action("下载并安装新版", app::installLauncherUpdate, primary = true)
+            if (update is LauncherUpdateStatus.Installed && task == null) {
+                Action("打开新版目录", { app.openNewLauncherFolder(update.exe) }, enabled = !app.downloads.closing, symbol = Mark.FOLDER)
+            }
+            Action("查看发布页", { link("$LAUNCHER_REPOSITORY/releases") }, symbol = Mark.LINK)
+        }
+        if (task != null) TransferCard(task, app)
+    }
+    Panel("项目与作者",Mark.INFO) {
         Text("原作者  ·  $ORIGINAL_AUTHOR",color=Ink,fontSize=18.sp,fontWeight=FontWeight.SemiBold)
         SelectionContainer { Body(REPOSITORY+"\nhttps://space.bilibili.com/76477241") }
         Actions { Action("GitHub 项目",{link(REPOSITORY)},symbol=Mark.LINK); Action("哔哩哔哩主页",{link("https://space.bilibili.com/76477241")},symbol=Mark.LINK) }

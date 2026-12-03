@@ -21,7 +21,12 @@ import java.util.UUID
 internal fun releaseHash(bytes: ByteArray): String = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
 internal fun releaseCheck(ok: Boolean, message: () -> String) { if (!ok) throw IOException(message()) }
 private val windows = FileSystems.getDefault().separator == "\\"
-private const val OWNER = "VIctoryReleaseOwner1"
+internal enum class ReleaseWorkspaceKind(val prefix: String, val ownerStream: String) {
+    ENGINE(".victory-engine-", "VIctoryReleaseOwner1"), // compatible with existing translator transfer records
+    // JDK 17 appends the stream name after the Windows long-path prefix decision.
+    // Keep it short for the deeper notice paths in the portable launcher bundle.
+    LAUNCHER(".victory-update-", "VRO1")
+}
 
 /** NOFOLLOW alone does not reject every Windows reparse tag (e.g. mount points). */
 internal fun releaseAttrs(path: Path): BasicFileAttributes {
@@ -56,7 +61,8 @@ internal fun releaseChannel(path: Path, write: Boolean, create: Boolean = false)
 /** Durable index in per-user launcher state, never in the user-chosen installation directory.
  * The permanent, empty per-key lock inode must not be unlinked on unlock (split-lock race).
  * A new handler explicitly claims a generation. A stale paused handler cannot purge that claim. */
-internal class ReleaseIndex(private val home: Path, private val root: Path, release: Release) {
+internal class ReleaseIndex(private val home: Path, private val root: Path, release: Release,
+                            private val kind: ReleaseWorkspaceKind) {
     private val pathKey = if (windows) root.toString().lowercase(Locale.ROOT) else root.toString()
     private val key = releaseHash("$pathKey\u0000${release.tag}\u0000${release.name}".toByteArray(UTF_8))
     private val record = home.resolve("$key.properties")
@@ -70,7 +76,7 @@ internal class ReleaseIndex(private val home: Path, private val root: Path, rele
         if (windows) options += ExtendedOpenOption.NOSHARE_DELETE
         FileChannel.open(lock, options).use { channel ->
             val lease = try { channel.tryLock() } catch (_: OverlappingFileLockException) { null }
-            if (lease == null) throw IOException("Another launcher is already using this engine transfer")
+            if (lease == null) throw IOException("Another launcher is already using this release transfer")
             lease.use { return body() }
         }
     }
@@ -78,7 +84,7 @@ internal class ReleaseIndex(private val home: Path, private val root: Path, rele
     private fun load(): Properties? {
         if (Files.notExists(record, NOFOLLOW_LINKS)) return null
         val attrs = releaseAttrs(record)
-        releaseCheck(attrs.isRegularFile && attrs.size() <= 32768) { "Invalid engine transfer record" }
+        releaseCheck(attrs.isRegularFile && attrs.size() <= 32768) { "Invalid release transfer record" }
         return Properties().apply { Files.newInputStream(record, READ, NOFOLLOW_LINKS).use { load(it) } }
     }
 
@@ -94,38 +100,44 @@ internal class ReleaseIndex(private val home: Path, private val root: Path, rele
         val token = p.getProperty("owner") ?: throw IOException("Missing workspace identity")
         releaseCheck(runCatching { UUID.fromString(token).toString() }.getOrNull() == token) { "Invalid workspace identity" }
         val secret = p.getProperty("secret") ?: throw IOException("Missing transfer ownership record")
-        return ReleaseWorkspace(root.resolve(".victory-engine-$token"), secret, p)
+        return ReleaseWorkspace(root.resolve(kind.prefix + token), secret, p, kind.ownerStream)
     }
 
     fun acquire(): ReleaseWorkspace {
         val previous = load()
-        if (claim != null) releaseCheck(previous?.getProperty("claim") == claim) { "This engine task was reclaimed by another installer" }
-        val p = previous ?: Properties().apply {
-            setProperty("owner", UUID.randomUUID().toString()); setProperty("secret", UUID.randomUUID().toString())
-        }
-        val w = workspace(p)
-        if (previous == null) {
-            releaseCheck(Files.getFileStore(root).supportsFileAttributeView(UserDefinedFileAttributeView::class.java)) {
-                "请选择支持持久文件标识的本地 NTFS 安装盘"
-            }
-            w.mkdir(w.dir)
-        } else w.check(w.dir, true)
+        if (claim != null) releaseCheck(previous?.getProperty("claim") == claim) { "This release task was reclaimed by another installer" }
+        val retained = previous?.let(::workspace)?.takeUnless { Files.notExists(it.dir, NOFOLLOW_LINKS) }
+        // A crash (or failed index unlink) after deleting the workspace leaves no files to resume.
+        // Allocate a fresh generation; don't recreate the old path or adopt a replacement.
+        val w = retained ?: createWorkspace()
+        if (retained != null) w.check(w.dir, true)
         val next = UUID.randomUUID().toString()
-        p.setProperty("claim", next)
-        try { save(p) } catch (e: IOException) {
-            if (previous == null) try { w.remove(w.dir) } catch (t: Exception) { e.addSuppressed(t) }
+        w.state.setProperty("claim", next)
+        try { save(w.state) } catch (e: IOException) {
+            if (retained == null) try { w.remove(w.dir) } catch (t: Exception) { e.addSuppressed(t) }
             throw e
         }
         claim = next
         return w
     }
 
+    private fun createWorkspace(): ReleaseWorkspace {
+        releaseCheck(Files.getFileStore(root).supportsFileAttributeView(UserDefinedFileAttributeView::class.java)) {
+            "请选择支持持久文件标识的本地 NTFS 安装盘"
+        }
+        val p = Properties().apply {
+            setProperty("owner", UUID.randomUUID().toString())
+            setProperty("secret", UUID.randomUUID().toString())
+        }
+        return workspace(p).also { it.mkdir(it.dir) }
+    }
+
     fun purge() {
         if (claim == null) return
         val p = load() ?: return
-        releaseCheck(p.getProperty("claim") == claim) { "Engine transfer belongs to a newer task; nothing removed" }
+        releaseCheck(p.getProperty("claim") == claim) { "Release transfer belongs to a newer task; nothing removed" }
         val w = workspace(p)
-        w.remove(w.dir)
+        if (!Files.notExists(w.dir, NOFOLLOW_LINKS)) w.remove(w.dir)
         Files.delete(record); claim = null
     }
 }
@@ -133,11 +145,11 @@ internal class ReleaseIndex(private val home: Path, private val root: Path, rele
 /** Private, random staging generation. NTFS file IDs are not exposed by JDK 17. Use an
  * NTFS user attribute bound to the secret generation, original relative path AND creation time.
  * Refuse filesystems without durable user attributes rather than trust a directory name. */
-internal class ReleaseWorkspace(val dir: Path, private val token: String, val state: Properties) {
+internal class ReleaseWorkspace(val dir: Path, private val token: String, val state: Properties, private val ownerStream: String) {
     private fun stamp(p: Path, a: BasicFileAttributes) = releaseHash(
         "$token\u0000${dir.relativize(p)}\u0000${a.creationTime()}\u0000${a.fileKey()}".toByteArray(UTF_8)).toByteArray(UTF_8)
     private fun attrsView(p: Path) = Files.getFileAttributeView(p, UserDefinedFileAttributeView::class.java, NOFOLLOW_LINKS)
-        ?: throw IOException("This filesystem cannot safely identify resumable engine files: $p")
+        ?: throw IOException("This filesystem cannot safely identify resumable release files: $p")
 
     fun check(p: Path, directory: Boolean) {
         releaseCheck(p.startsWith(dir)) { "Path outside transfer" }
@@ -159,13 +171,13 @@ internal class ReleaseWorkspace(val dir: Path, private val token: String, val st
         val expected = stamp(p, a)
         val view = attrsView(p)
         val buf = ByteBuffer.allocate(expected.size)
-        releaseCheck(view.size(OWNER) == expected.size && view.read(OWNER, buf) == expected.size &&
+        releaseCheck(view.size(ownerStream) == expected.size && view.read(ownerStream, buf) == expected.size &&
             buf.array().contentEquals(expected)) { "Transfer ownership changed: $p" }
     }
 
     private fun mark(p: Path) {
         val mark = stamp(p, releaseAttrs(p))
-        releaseCheck(attrsView(p).write(OWNER, ByteBuffer.wrap(mark)) == mark.size) { "Could not mark transfer entry: $p" }
+        releaseCheck(attrsView(p).write(ownerStream, ByteBuffer.wrap(mark)) == mark.size) { "Could not mark transfer entry: $p" }
     }
 
     fun mkdir(p: Path) {

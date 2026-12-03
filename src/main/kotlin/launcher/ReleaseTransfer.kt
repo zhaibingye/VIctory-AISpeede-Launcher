@@ -39,13 +39,18 @@ internal class ReleaseMeter(private val control: TransferControl, private val na
 
 /** Injectable TLS transport only for offline synthetic tests. No I/O until run. */
 internal class ReleaseTransfer(private val release: Release, destination: Path, stateHome: Path,
+                              private val launcher: LauncherUpdateImage? = null,
                               private val open: (URI) -> HttpsURLConnection = Releases::connect) : ManagedTransfer {
     private val root = destination.toAbsolutePath().normalize()
-    private val index = ReleaseIndex(stateHome.toAbsolutePath().normalize(), root, release)
+    private val index = ReleaseIndex(stateHome.toAbsolutePath().normalize(), root, release,
+        if (launcher == null) ReleaseWorkspaceKind.ENGINE else ReleaseWorkspaceKind.LAUNCHER)
     private val version: Path get() {
+        launcher?.let { return it.update.target(root) }
         val slug = release.tag.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(64)
         return root.resolve("version-$slug-${releaseHash(release.tag.toByteArray(UTF_8)).take(16)}")
     }
+
+    override val keepsPartialProgress get() = launcher == null
 
     override fun cancel(purge: Boolean, log: (String) -> Unit) {
         if (purge) index.locked { index.purge() }
@@ -57,11 +62,11 @@ internal class ReleaseTransfer(private val release: Release, destination: Path, 
         releaseDirs(root, create = true)
         releaseCheck(Files.notExists(version, NOFOLLOW_LINKS)) { "Install directory already exists: $version (not overwritten)" }
         val w = index.acquire()
-        val expected = Releases.expectedDigest(release, control, log, open)
+        val expected = launcher?.update?.digest ?: Releases.expectedDigest(release, control, log, open)
         val slots = listOf(Slot(w, false, expected, control), Slot(w, true, expected, control))
         // A pause during checksum/extraction needs no network on resume, even for a mirror download.
         val cached = slots.firstNotNullOfOrNull { it.verifiedIfComplete("${it.source} · 本地缓存") }
-        val verified = cached ?: Releases.attempts("下载 ${release.name}", log, control) { proxy, source ->
+        val verified = cached ?: Releases.attempts("下载 ${release.name}", log, control, rounds = if (launcher == null) 3 else 1) { proxy, source ->
             val slot = slots[if (proxy) 1 else 0]
             control.report(TransferMeter(release.name, "连接下载源", detail = source))
             slot.download(source)
@@ -70,7 +75,7 @@ internal class ReleaseTransfer(private val release: Release, destination: Path, 
         val exe = verified.lease.use {
             control.checkpoint()
             log("SHA-256 校验通过，正在解压 ${release.name}")
-            extractRelease(w, verified.file, version, control, release.name, verified.source)
+            extractRelease(w, verified.file, version, control, release.name, verified.source, launcher)
         }
         // Once published, a cleanup failure is NOT an installation failure. Never target version.
         try { index.purge() } catch (e: Exception) { log("已安装；保留无法安全清理的暂存数据：${e.message}") }
@@ -120,7 +125,9 @@ internal class ReleaseTransfer(private val release: Release, destination: Path, 
         }
 
         fun download(detail: String) {
-            val retained = if (Files.notExists(file, NOFOLLOW_LINKS)) 0 else size()
+            // Launcher updates make one full request per source. Only the translator has a
+            // Range-to-full fallback within a source attempt.
+            val retained = if (keepsPartialProgress && !Files.notExists(file, NOFOLLOW_LINKS)) size() else 0
             val tag = get("etag")?.takeIf(strongETag::matches)
             if (get("sha256") == expected && retained in 1 until MAX_ZIP && tag != null) {
                 if (receive(retained, tag, detail)) return
@@ -131,7 +138,8 @@ internal class ReleaseTransfer(private val release: Release, destination: Path, 
 
         private fun receive(offset: Long, tag: String?, detail: String): Boolean {
             val headers = if (tag == null) emptyMap() else mapOf("Range" to "bytes=$offset-", "If-Range" to tag)
-            return Releases.exchange(Releases.assetUrl(release, release.name), proxy, false, control, headers, open) { c, status ->
+            val url = launcher?.update?.url ?: Releases.assetUrl(release, release.name)
+            return Releases.exchange(url, proxy, false, control, headers, open) { c, status ->
                 val receivedTag = c.getHeaderField("ETag")?.takeIf(strongETag::matches)
                 val length = c.contentLengthLong.takeIf { it >= 0 }
                 val total: Long?

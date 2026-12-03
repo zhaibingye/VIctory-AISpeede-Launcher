@@ -8,24 +8,29 @@ import java.awt.EventQueue
 import java.nio.file.Path
 import javax.swing.Timer
 
-internal enum class DownloadKind { ENGINE, GAME, DLSS, DRIVER }
+internal enum class DownloadKind { ENGINE, GAME, DLSS, DRIVER, LAUNCHER }
 internal enum class DownloadPhase { RUNNING, PAUSING, PAUSED, CANCELLING, FINALIZING, FAILED, DONE }
+internal data class DownloadCompletion(val path: Path?, val warning: String? = null)
 
 internal data class DownloadRow(
     val kind: DownloadKind, val title: String, val target: String, val phase: DownloadPhase,
     val meters: List<TransferMeter>, val message: String, val managed: Boolean,
-    val cleanup: TransferStop? = null, val commitStarted: Boolean = false,
+    val cleanup: TransferStop? = null,
     val parts: Map<SeedPart, PartState> = emptyMap(), val split: Boolean = parts.isNotEmpty(), val dormant: Boolean = false,
+    val keepsPartialProgress: Boolean = true, val completion: DownloadCompletion? = null,
 ) {
+    val installedPath get() = completion?.path
     val working get() = phase in workingPhases
     val allRemoved get() = parts.isNotEmpty() && parts.values.all { it.removed }
     val canPause get() = managed && !split && phase == DownloadPhase.RUNNING
     val canResume get() = managed && cleanup == null && (phase == DownloadPhase.FAILED ||
         phase == DownloadPhase.PAUSED && (!dormant || parts.values.any { it.pending }))
-    val canControlParts get() = split && !commitStarted && (phase == DownloadPhase.RUNNING || phase == DownloadPhase.PAUSED || phase == DownloadPhase.FAILED)
-    // A cleanup failure can only retry its original cancel mode. Never restart a partially purged job.
+    val canControlParts get() = split && (phase == DownloadPhase.RUNNING || phase == DownloadPhase.PAUSED || phase == DownloadPhase.FAILED)
+    // FINALIZING and DONE reject all commands. After a failed attempt, the worker's ownership
+    // rules (not its former commit barrier) decide which staging files can be cleaned.
     fun canCancel(purge: Boolean): Boolean {
-        if (!managed || split || (purge && commitStarted)) return false
+        if (!managed || split) return false
+        // A cleanup failure can only retry its original cancel mode.
         if (cleanup != null) return phase == DownloadPhase.FAILED && purge == (cleanup == TransferStop.PURGE)
         return canPause || canResume
     }
@@ -50,8 +55,9 @@ internal class DownloadCenter(val log: (String) -> Unit, val changed: () -> Unit
         val control = TransferControl(::offer) { onCommit(this) }
     }
 
-    // run returns a continuation: applying an installed path and other coordinator side effects belong on the EDT.
-    private class Slot(var row: DownloadRow, val job: ManagedTransfer?, val run: (TransferControl, (String) -> Unit) -> (() -> Unit)) {
+    // Keep the published path separate from the EDT callback (e.g. saving the selected executable).
+    private data class Completion(val path: Path?, val apply: () -> Unit)
+    private class Slot(var row: DownloadRow, val job: ManagedTransfer?, val run: (TransferControl, (String) -> Unit) -> Completion) {
         val split = job as? SplitTransfer
         var attempt: Attempt? = null
         // A failed worker may lose its transient pending flag. Only a removal acknowledgement discharges cleanup.
@@ -116,19 +122,18 @@ internal class DownloadCenter(val log: (String) -> Unit, val changed: () -> Unit
 
     fun start(kind: DownloadKind, title: String, target: String, job: ManagedTransfer, onSuccess: (Path) -> Unit): Boolean =
         add(kind, title, target, job) { control, report ->
-            val result = job.run(control, report)
-            val apply = { onSuccess(result) }
-            apply
+            val path = job.run(control, report)
+            Completion(path) { onSuccess(path) }
         }
 
     fun external(kind: DownloadKind, title: String, target: String, work: ((TransferMeter) -> Unit) -> Unit, onSuccess: () -> Unit): Boolean =
-        add(kind, title, target, null) { control, _ -> work(control::report); onSuccess }
+        add(kind, title, target, null) { control, _ -> work(control::report); Completion(null, onSuccess) }
 
-    private fun add(kind: DownloadKind, title: String, target: String, job: ManagedTransfer?, run: (TransferControl, (String) -> Unit) -> (() -> Unit)): Boolean {
+    private fun add(kind: DownloadKind, title: String, target: String, job: ManagedTransfer?, run: (TransferControl, (String) -> Unit) -> Completion): Boolean {
         edt()
         if (disposed || closing || occupied(kind)) return false
         val slot = Slot(DownloadRow(kind, title, target, DownloadPhase.RUNNING, emptyList(), "正在执行", job != null,
-            split = job is SplitTransfer), job, run)
+            split = job is SplitTransfer, keepsPartialProgress = job?.keepsPartialProgress ?: true), job, run)
         slots[kind] = slot
         launch(slot)
         return true
@@ -137,7 +142,7 @@ internal class DownloadCenter(val log: (String) -> Unit, val changed: () -> Unit
     private fun launch(slot: Slot) {
         val attempt = Attempt { started -> EventQueue.invokeLater {
             if (current(slot, started) && slot.row.phase == DownloadPhase.RUNNING) {
-                slot.row = slot.row.copy(phase = DownloadPhase.FINALIZING, message = "正在完成安装，不能中断", commitStarted = true)
+                slot.row = slot.row.copy(phase = DownloadPhase.FINALIZING, message = "正在完成安装，不能中断")
                 publish()
             }
         } }
@@ -167,7 +172,7 @@ internal class DownloadCenter(val log: (String) -> Unit, val changed: () -> Unit
     private fun background(kind: DownloadKind, action: () -> Unit) =
         Thread(action, "victory-transfer-${kind.name.lowercase()}").apply { isDaemon = false; start() }
 
-    private fun finished(slot: Slot, attempt: Attempt, result: Result<() -> Unit>) {
+    private fun finished(slot: Slot, attempt: Attempt, result: Result<Completion>) {
         flush(slot)
         slot.attempt = null
         val error = result.exceptionOrNull()
@@ -194,14 +199,17 @@ internal class DownloadCenter(val log: (String) -> Unit, val changed: () -> Unit
             slot.cleanups.isNotEmpty() && (error == null || error is TransferInterrupted) ->
                 fail(slot, "资源清理尚未完成，请重试原操作。")
             error is TransferInterrupted && error.reason == TransferStop.PAUSE && stop == TransferStop.PAUSE ->
-                slot.row = slot.row.copy(phase = DownloadPhase.PAUSED, message = "已暂停，保留进度")
+                slot.row = slot.row.copy(phase = DownloadPhase.PAUSED, message = if (slot.row.keepsPartialProgress)
+                    "已暂停，保留进度" else "已暂停；可复用完整下载的安装包，未下载完的部分不能续传。")
             error != null -> fail(slot, "任务失败：${detail(error)}")
             else -> {
                 // Keep the slot occupied while applying the result, even if onSuccess opens a modal dialog.
-                val callbackError = if (disposed) null else runCatching(result.getOrThrow()).exceptionOrNull()
-                val message = if (callbackError == null) "已完成" else "任务已完成，但处理结果失败：${detail(callbackError)}"
-                slot.row = slot.row.copy(phase = DownloadPhase.DONE, message = message)
-                if (callbackError != null) note(message)
+                val completion = result.getOrThrow()
+                val callbackError = if (disposed) null else runCatching(completion.apply).exceptionOrNull()
+                val warning = callbackError?.let { "任务已完成，但处理结果失败：${detail(it)}" }
+                slot.row = slot.row.copy(phase = DownloadPhase.DONE, message = warning ?: "已完成",
+                    completion = DownloadCompletion(completion.path, warning))
+                warning?.let(::note)
             }
         }
         publish()
@@ -273,7 +281,11 @@ internal class DownloadCenter(val log: (String) -> Unit, val changed: () -> Unit
         val attempt = Attempt {} // new identity also rejects delayed messages from run() or an earlier cleanup
         slot.attempt = attempt
         slot.row = slot.row.copy(phase = DownloadPhase.CANCELLING, cleanup = stop,
-            message = if (stop == TransferStop.PURGE) "正在清理临时文件" else "正在取消并保留进度")
+            message = when {
+                stop == TransferStop.PURGE -> "正在清理临时文件"
+                slot.row.keepsPartialProgress -> "正在取消并保留进度"
+                else -> "正在取消并保留缓存"
+            })
         val report = logger(slot, attempt)
         background(slot.row.kind) {
             val error = runCatching { job.cancel(stop == TransferStop.PURGE, report) }.exceptionOrNull()

@@ -11,6 +11,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
+import java.nio.file.Path
 import java.util.Locale
 import kotlin.math.floor
 
@@ -41,9 +42,15 @@ private val DownloadKind.service: String get() = when (this) {
     DownloadKind.GAME -> "qBittorrent EE"
     DownloadKind.DLSS -> "转译器 · get-dlss"
     DownloadKind.DRIVER -> "Windows Update"
+    DownloadKind.LAUNCHER -> "启动器 · GitHub Releases"
 }
 
-@Composable private fun TransferCard(row: DownloadRow, app: LauncherState) {
+@Composable internal fun TransferCard(row: DownloadRow, app: LauncherState) {
+    val installed = row.installedPath
+    if (row.kind in setOf(DownloadKind.ENGINE, DownloadKind.LAUNCHER) && row.phase == DownloadPhase.DONE && installed != null) {
+        InstallCompletion(row, installed, app)
+        return
+    }
     val running = row.phase == DownloadPhase.RUNNING
     Column(Modifier.fillMaxWidth().background(CanvasBg, RoundedCornerShape(12.dp)).padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -95,6 +102,42 @@ private val DownloadKind.service: String get() = when (this) {
     }
 }
 
+@Composable private fun InstallCompletion(row: DownloadRow, exe: Path, app: LauncherState) {
+    val launcher = row.kind == DownloadKind.LAUNCHER
+    val selected = app.engine == exe
+    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp), color = Mint) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                IconTile(Mark.CHECK)
+                Column(Modifier.weight(1f)) {
+                    Eyebrow("下载、SHA-256 校验、解压均已完成")
+                    Text(row.title, color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Surface(color = Paper, shape = RoundedCornerShape(50)) {
+                    Text("已安装", Modifier.padding(horizontal = 10.dp, vertical = 4.dp), color = Accent, fontSize = 12.sp)
+                }
+            }
+            SelectionContainer { Body(exe.toString(), color = Ink) }
+            Body(when {
+                launcher -> "旧版与用户数据未改动。请退出当前启动器，再从新版目录打开 $LAUNCHER_EXE。"
+                selected -> "此版本已选用，可返回启动台。"
+                else -> "此版本已保存，当前选用的转译器未更改。"
+            })
+            row.completion?.warning?.let { Body(it, color = MaterialTheme.colorScheme.error) }
+            Actions {
+                if (launcher) {
+                    Action("打开新版目录", { app.openNewLauncherFolder(exe) }, enabled = !app.downloads.closing, primary = true, symbol = Mark.FOLDER)
+                } else {
+                    Action(if (selected) "返回启动台" else "选用并返回启动台", { app.useCompletedEngine(exe) },
+                        enabled = !app.downloads.closing, primary = true, symbol = Mark.PLAY)
+                    Action("打开安装目录", { app.openCompletedEngine(exe) }, enabled = !app.downloads.closing, symbol = Mark.FOLDER)
+                }
+                TextButton(onClick = { app.downloads.dismiss(row.kind) }, enabled = !app.downloads.closing) { Text("关闭提示") }
+            }
+        }
+    }
+}
+
 @Composable private fun TransferActions(row: DownloadRow, app: LauncherState) {
     val kind = row.kind
     if (row.canDismiss) {
@@ -113,9 +156,15 @@ private val DownloadKind.service: String get() = when (this) {
     val retryCleanup = row.phase == DownloadPhase.FAILED && row.cleanup != null
     Actions {
         if (row.canPause) Action("暂停", { app.pauseDownload(kind) })
-        if (row.canResume) Action(if (row.phase == DownloadPhase.PAUSED) "继续下载" else "重试任务",
-            { app.resumeDownload(kind) }, primary = true)
-        if (keep) Action(if (retryCleanup) "重试取消并保留进度" else "取消并保留进度", { app.cancelDownload(kind, false) })
+        if (row.canResume) Action(when {
+            row.phase == DownloadPhase.FAILED -> "重试任务"
+            row.keepsPartialProgress -> "继续下载"
+            else -> "继续更新"
+        }, { app.resumeDownload(kind) }, primary = true)
+        if (keep) {
+            val label = if (row.keepsPartialProgress) "取消并保留进度" else "取消并保留缓存"
+            Action(if (retryCleanup) "重试$label" else label, { app.cancelDownload(kind, false) })
+        }
         if (purge) Action(if (retryCleanup) "重试清理临时文件" else "取消并清理临时文件", { app.cancelDownload(kind, true) })
     }
 }

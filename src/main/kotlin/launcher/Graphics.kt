@@ -1,5 +1,6 @@
 package launcher
 
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Base64
@@ -14,6 +15,7 @@ class GpuReport internal constructor(
     internal val files: GraphicsFiles,
 ) {
     val needsRepair: Boolean get() = gpu?.let { it.physical && it.sm != null && it.sm < 0x66 } == true
+    internal val frameGenerationGpu get() = gpu?.takeIf { issue == null && it.physical && it.sm == 0x66 }
 
     val summary: String get() = buildString {
         val g = gpu
@@ -43,31 +45,43 @@ internal data class RenderGpu(
 
     // The upstream play/adapter.rs pre-download heuristic, NOT an SDK feature query.
     // Quadro RTX 5000, for example, is not a GeForce RTX 50-series.
-    private val nvFeatures: Int = run {
-        if (!physical || !pci.startsWith("PCI\\VEN_10DE&")) return@run 0
+    private enum class Rtx(val frameGenerationMax: Int) { NONE(0), SUPER_RESOLUTION(0), ADA(2), BLACKWELL(6) }
+
+    private val rtx: Rtx = run {
+        if (!physical || !pci.startsWith("PCI\\VEN_10DE&")) return@run Rtx.NONE
         val words = name.uppercase(Locale.ROOT).replace(Regex("[^A-Z0-9]+"), " ")
             .trim().split(' ').filter { it != "TM" && it != "R" }
         val i = words.indexOfFirst { it == "RTX" || it.matches(Regex("RTX[0-9].*")) }
-        if (i < 0) return@run 0
-        if (words.drop(i + 1).any { it == "ADA" || it == "BLACKWELL" }) return@run 2
-        if ("QUADRO" in words || "TITAN" in words) return@run 1
+        if (i < 0) return@run Rtx.NONE
+        if ("BLACKWELL" in words.drop(i + 1)) return@run Rtx.BLACKWELL
+        if ("ADA" in words.drop(i + 1)) return@run Rtx.ADA
+        if ("QUADRO" in words || "TITAN" in words) return@run Rtx.SUPER_RESOLUTION
         val model = words[i].removePrefix("RTX").ifEmpty { words.getOrNull(i + 1).orEmpty() }
-        if (model.matches(Regex("A[0-9]+"))) return@run 1
-        if ("GEFORCE" !in words || !model.matches(Regex("[0-9]{4}"))) return@run 0
-        when (model.take(2)) { "40", "50" -> 2; "20", "30" -> 1; else -> 0 }
+        if (model.matches(Regex("A[0-9]+"))) return@run Rtx.SUPER_RESOLUTION
+        if ("GEFORCE" !in words || !model.matches(Regex("[0-9]{4}"))) return@run Rtx.NONE
+        when (model.take(2)) {
+            "50" -> Rtx.BLACKWELL
+            "40" -> Rtx.ADA
+            "20", "30" -> Rtx.SUPER_RESOLUTION
+            else -> Rtx.NONE
+        }
     }
+
+    // A request range for this hardware generation, not a reported driver maximum. Streamline
+    // clamps the actual DLSS multiplier; a known-disabled HAGS blocks the launcher choice.
+    val maxDlssFrameGeneration get() = if (hags == "off") 0 else rtx.frameGenerationMax
     // Conservative candidates for a driver-based SM 6.6 recovery. A match is not
     // a promise that this driver / Windows build can expose the feature.
     fun driverCandidate(): Boolean {
         val model = name.uppercase(Locale.ROOT)
         return physical && when {
-            pci.startsWith("PCI\\VEN_10DE&") -> nvFeatures > 0
+            pci.startsWith("PCI\\VEN_10DE&") -> rtx != Rtx.NONE
             pci.startsWith("PCI\\VEN_1002&") -> Regex("""\bRX\s+[679]\d{3}\b""").containsMatchIn(model)
             pci.startsWith("PCI\\VEN_8086&") -> Regex("""\bARC\b.*\b[AB]\d{3}\b""").containsMatchIn(model)
             else -> false
         }
     }
-    fun nvCandidate(fg: Boolean) = nvFeatures >= (if (fg) 2 else 1)
+    fun nvCandidate(fg: Boolean) = if (fg) rtx.frameGenerationMax > 0 else rtx != Rtx.NONE
     fun nvidiaHint(fg: Boolean) = when {
         !nvCandidate(fg) -> "不在上游候选机型中"
         fg && hags == "off" -> "机型候选，GPU 调度未开启"
@@ -79,6 +93,21 @@ internal data class ComponentFiles(val dir: Path?, val missing: List<String>) {
     val label get() = when { dir == null -> "未确认组件目录"; missing.isEmpty() -> "已见组件文件"; else -> "缺少组件文件" }
 }
 internal data class GraphicsFiles(val nvSr: ComponentFiles, val nvFg: ComponentFiles, val amdSr: ComponentFiles, val amdFg: ComponentFiles)
+
+/** Exit contract shared with repair-display.ps1; stdout is diagnostic text only. */
+internal enum class DriverRepairResult(val message: String) {
+    INSTALLED("Windows Update 报告驱动安装成功。"),
+    REBOOT_REQUIRED("更新已安装，请保存工作并自行重启，然后复检。");
+
+    companion object {
+        fun fromExit(code: Int, diagnostic: String?) = when (code) {
+            0 -> INSTALLED
+            10 -> REBOOT_REQUIRED
+            else -> throw IOException("Windows Update 未确认驱动安装成功（退出码 $code）。" +
+                (diagnostic?.let { "\n$it" } ?: "\n请在 Windows Update 中查看状态。"))
+        }
+    }
+}
 
 /** Blocking operations: call off the UI thread. detect/review never run an installer or download anything. */
 object Graphics {
@@ -174,44 +203,39 @@ object Graphics {
         return issues.takeIf { it.isNotEmpty() }?.joinToString("\n")
     }
 
-    /** The UI must first obtain consent for a matching Windows Update display-driver download/install. */
-    @Synchronized
-    fun repair(report: GpuReport, log: (String) -> Unit) {
+    /** Runs in the single driver task, only after the UI obtains consent. */
+    internal fun repair(report: GpuReport, stage: (String) -> Unit, log: (String) -> Unit): DriverRepairResult {
         val old = report.gpu
-        if (!report.needsRepair || old == null) { log("没有已确认低于 SM 6.6 的本机硬件设备；未启动驱动更新。"); return }
-        if (!old.driverCandidate()) {
-            log("无法确认该型号具备通过驱动启用 SM 6.6 的条件，不自动安装。请查阅显卡厂商规格，或切换系统首选 GPU 后复检。")
-            return
-        }
+        check(report.needsRepair && old != null && old.driverCandidate()) { "没有已确认的驱动修复候选设备；未启动驱动更新。" }
+        stage("重新核对显卡设备")
         val fresh = detect(report.tools)
         val g = fresh.gpu
-        if (!fresh.needsRepair || g == null || g.luid != old.luid || g.pci != old.pci || !pci.matches(g.pci)) {
-            log("未能再次确认同一块低 SM 的 PCI 显卡；未启动驱动更新。\n${fresh.summary}"); return
+        check(fresh.needsRepair && g != null && g.luid == old.luid && g.pci == old.pci && pci.matches(g.pci)) {
+            "未能再次确认同一块低 SM 的 PCI 显卡；未启动驱动更新。\n${fresh.summary}"
         }
+        val script = checkNotNull(javaClass.getResourceAsStream("/graphics/repair-display.ps1")) { "缺少修复资源" }
+            .bufferedReader(Charsets.UTF_8).use { it.readText() }
+        val ps = Path.of(checkNotNull(System.getenv("SystemRoot")), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+        require(ps.isAbsolute && Files.isRegularFile(ps)) { "找不到系统 Windows PowerShell" }
+        // Unicode in PS 5.1, no temp .ps1, no interpolation of device names, no change to execution policy.
+        val encoded = Base64.getEncoder().encodeToString(script.toByteArray(Charsets.UTF_16LE))
+        val pb = ProcessBuilder(ps.toString(), "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded)
+            .directory(ps.parent.toFile()).redirectErrorStream(true)
+        pb.environment()["VICTORY_REPAIR_PCI"] = g.pci
+        stage("等待 Windows Update；如有提示，请完成授权")
+        log("正在检查 Windows Update：${g.name}（${g.pci}）。只处理唯一匹配的较新显示驱动，不自动重启。")
+        val child = pb.start()
+        var diagnostic: String? = null
         try {
-            val script = checkNotNull(javaClass.getResourceAsStream("/graphics/repair-display.ps1")) { "缺少修复资源" }
-                .bufferedReader(Charsets.UTF_8).use { it.readText() }
-            val ps = Path.of(checkNotNull(System.getenv("SystemRoot")), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
-            require(ps.isAbsolute && Files.isRegularFile(ps)) { "找不到系统 Windows PowerShell" }
-            // Unicode in PS 5.1, no temp .ps1, no interpolation of device names, no change to execution policy.
-            val encoded = Base64.getEncoder().encodeToString(script.toByteArray(Charsets.UTF_16LE))
-            val pb = ProcessBuilder(ps.toString(), "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded)
-                .directory(ps.parent.toFile()).redirectErrorStream(true)
-            pb.environment().apply {
-                put("VICTORY_REPAIR_PCI", g.pci)
+            child.inputStream.bufferedReader(Charsets.UTF_8).useLines { lines ->
+                child.outputStream.close()
+                lines.filter { it.isNotBlank() }.forEach { line -> diagnostic = line.take(1000); log(line) }
             }
-            log("正在检查 Windows Update：${g.name}（${g.pci}）。只处理唯一匹配的较新显示驱动，不自动重启。")
-            val child = pb.start()
-            child.outputStream.close()
-            // WUA owns the servicing transaction; do not kill it in the middle of installation.
-            child.inputStream.bufferedReader(Charsets.UTF_8).useLines { lines -> lines.filter { it.isNotBlank() }.forEach(log) }
-            if (child.waitFor() != 0) log("修复操作未完成；请在 Windows Update 中查看状态或联系管理员。")
-        } catch (e: InterruptedException) { Thread.currentThread().interrupt(); log("等待更新被中断，请在 Windows Update 中核实结果。") }
-        catch (e: Exception) { log("无法完成驱动检查：${e.message.orEmpty()}。请使用 Windows Update 或设备厂商官方支持渠道。") }
-        finally {
-            val after = detect(report.tools)
-            log("重新检测：\n${after.summary}")
-            if (after.needsRepair) log("当前仍低于 SM 6.6。若 Windows 提示重启，请自行保存工作并重启后复检；否则请核对硬件规格、Windows 版本或改用兼容显卡。")
+        } finally {
+            // WUA owns the servicing transaction. Don't release the task on a stream failure
+            // until the script has exited; never terminate an ongoing update.
+            child.onExit().join()
         }
+        return DriverRepairResult.fromExit(child.exitValue(), diagnostic)
     }
 }

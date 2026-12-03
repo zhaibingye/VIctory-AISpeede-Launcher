@@ -57,8 +57,10 @@ internal class TorrentPartsSession(private val q: TorrentSession, private val o:
         var adding = 0L
         var action = ""
         var deadline = 0L
-        var recovery = 0L
+        var recheck: Recheck? = null
     }
+    private class Recheck(val requestedAt: Long, var leftError: Boolean = false)
+
     private val frames = pair.associateWith { Frame() }.toMutableMap()
     private val trackers = trackerList()
     private var resumed = false
@@ -91,7 +93,9 @@ internal class TorrentPartsSession(private val q: TorrentSession, private val o:
         }
     }
     private fun failed(item: TorrentPartItem, from: TorrentIntent, detail: String) {
-        log("${item.label}：$detail"); parts.acknowledge(item.part, from, TorrentIntent.FAILED)
+        frames.getValue(item).apply { action = ""; recheck = null }
+        log("${item.label}：$detail")
+        parts.acknowledge(item.part, from, TorrentIntent.FAILED)
     }
 
     /** Return true when this hash is safe to include in the initial *session* resume. */
@@ -140,7 +144,7 @@ internal class TorrentPartsSession(private val q: TorrentSession, private val o:
                 return false
             }
             if (row != null && f.writer) metadata(item, f, row)
-            quiesce(item, f); f.verified = null; f.action = ""; f.recovery = 0L
+            quiesce(item, f); f.verified = null; f.action = ""; f.recheck = null
             if (mode == TorrentIntent.PAUSING) parts.acknowledge(part, mode, TorrentIntent.PAUSED)
             return true
         }
@@ -177,15 +181,23 @@ internal class TorrentPartsSession(private val q: TorrentSession, private val o:
         if (parts.plan()[part] != mode) return false // command accepted during report/metadata scan
         if (mode == TorrentIntent.DOWNLOAD) parts.acknowledge(part, mode, mode)
         val status = row["state"].asString
+        val recheck = f.recheck
         if (status == "error" || status == "missingFiles") {
-            if (f.recovery == 0L) {
+            if (recheck == null) {
                 log("${item.label}：重新校验中断的下载。")
-                try { q.call("torrents/recheck", mapOf("hashes" to item.hash)); f.recovery = System.nanoTime() + TimeUnit.SECONDS.toNanos(15) }
-                catch (e: IOException) { failed(item, mode, e.message ?: "校验失败") }
-            } else if (System.nanoTime() >= f.recovery) failed(item, mode, "原生下载失败：$status")
+                try {
+                    q.call("torrents/recheck", mapOf("hashes" to item.hash))
+                    f.recheck = Recheck(System.nanoTime())
+                    f.action = "" // recheck can stop the row again; any previous start/stop no longer applies
+                } catch (e: IOException) { failed(item, mode, e.message ?: "校验失败") }
+            } else if (recheck.leftError || System.nanoTime() - recheck.requestedAt >= TimeUnit.SECONDS.toNanos(15)) {
+                failed(item, mode, "重新校验未能恢复下载：$status")
+            }
             f.verified = null; return false
         }
-        if (!status.startsWith("checking")) f.recovery = 0L
+        // One automatic recovery per uninterrupted download attempt. Observing a checking or
+        // stopped row is not proof of recovery; restarting the budget here can loop forever.
+        recheck?.leftError = true
         require(status != "unknown") { "Unknown torrent state: ${item.name}" }
         val progress = row["progress"].asDouble; require(progress in 0.0..1.0) { "Invalid torrent progress" }
         val complete = f.metadata != null && progress == 1.0 && row["amount_left"].asLong == 0L

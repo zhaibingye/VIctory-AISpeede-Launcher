@@ -28,6 +28,8 @@ internal class TransferControl(private val onMeter: (TransferMeter) -> Unit, pri
 
 /** run() unwinds on pause/cancel. cancel() always runs off the EDT, only AFTER run() has relinquished its files. */
 internal interface ManagedTransfer {
+    /** Whether an incomplete download can resume at a byte offset, not just reuse a complete cache. */
+    val keepsPartialProgress: Boolean get() = true
     fun run(control: TransferControl, log: (String) -> Unit): Path
     fun cancel(purge: Boolean, log: (String) -> Unit)
 }

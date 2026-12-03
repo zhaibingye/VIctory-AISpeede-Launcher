@@ -1,4 +1,4 @@
-VIctoryLauncher v1.0.0 · Windows x64 完整便携版
+VIctoryLauncher · Windows x64 完整便携版
 
 1. 将整个 ZIP 解压到自己可写的新目录（例如 D:\Games）。不要在 ZIP 内直接运行、
    合并旧版目录或只复制 EXE。路径不要包含英文分号（;）。
@@ -12,6 +12,8 @@ VIctoryLauncher v1.0.0 · Windows x64 完整便携版
 4. 下载或自愿做种时，启动器使用随包的私有 qBittorrent Enhanced Edition
    5.3.1.10；不会借用系统安装的 qBittorrent。联网获取游戏/版本信息或传输数据
    仍需网络。只获取并分享你有权使用和分发的内容。
+5. 在「关于 → 启动器更新」手动检查正式版。确认后，下载并校验新版到相邻目录；
+   退出当前启动器后，再打开新版目录的 VIctoryLauncher.exe。
 
 配置：launcher.properties 在使用时创建于启动器旁；私有任务状态位于
 %LOCALAPPDATA%\VIctoryLauncher。不要将已使用的便携目录重新打包分发。
@@ -20,4 +22,4 @@ VIctoryLauncher v1.0.0 · Windows x64 完整便携版
 third-party-notices\ee-ci、third-party-notices\MSVC-NOTICE.txt 和 runtime\legal。
 Microsoft 运行库的单独使用条款见 third-party-notices\MSVC-V14-LICENSE.txt；
 如不同意，请勿使用这些组件。这些条款不取代启动器、EE 或 Qt 的开源许可证。
-版本发布位置：https://github.com/zhaibingye/VIctory-AISpeede-Launcher/releases/tag/v1.0.0
+版本发布位置：https://github.com/zhaibingye/VIctory-AISpeede-Launcher/releases

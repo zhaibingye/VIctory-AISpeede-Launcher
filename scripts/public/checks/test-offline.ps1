@@ -7,7 +7,11 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/../support/EE-Runtime.ps1"
 $root = [IO.Path]::GetFullPath("$PSScriptRoot/../../..")
 $java = "$root/.build-tools/jdk-17.0.21.1+2/bin/java.exe"
-$zip = "$root/build/public-release/VIctoryLauncher-v1.0.0-windows-x64.zip"
+$versionFile = "$root/src/main/resources/launcher-version.txt"
+Assert-PlainPath $versionFile
+$version = [IO.File]::ReadAllText($versionFile).Trim()
+if ($version -notmatch '^(0|[1-9][0-9]{0,8})(\.(0|[1-9][0-9]{0,8})){2}$') { throw 'Invalid launcher-version.txt' }
+$zip = "$root/build/public-release/VIctoryLauncher-v$version-windows-x64.zip"
 foreach ($p in $java,$zip) { Assert-PlainPath $p; if (![IO.File]::Exists($p)) { throw "Missing test input: $p" } }
 $work = Join-Path "$root/build" ('public-test-' + [guid]::NewGuid().ToString('N'))
 Assert-PlainPath $work
@@ -25,7 +29,7 @@ try {
     $image = [IO.Path]::GetFullPath("$work/VIctoryLauncher")
     Assert-PinnedFiles "$image/tools" $ee; Assert-PinnedFiles "$image/tools" $crt
     $env:LOCALAPPDATA = [IO.Path]::GetFullPath("$work/test-local")
-    & $java '-Djava.awt.headless=true' '-Dfile.encoding=UTF-8' -cp "$image/app/*" "$PSScriptRoot/CheckLocalImport.java" $image
+    & $java '-Djava.awt.headless=true' '-Dfile.encoding=UTF-8' -cp "$image/app/*" "$PSScriptRoot/CheckLocalImport.java" $image $version
     if ($LASTEXITCODE) { throw 'Packaged launcher runtime check failed.' }
     Write-Host 'PASS: offline full ZIP inventory, hashes, launcher runtime verification and local import.'
 } finally {

@@ -16,7 +16,7 @@ private val shortAlias = Regex("~[0-9]")
 /** Only called while the verified archive is pinned. All output is staged, CREATE_NEW and marked;
  * a pause can abandon extraction at ANY byte and restart it from the verified archive. */
 internal fun extractRelease(w: ReleaseWorkspace, archive: Path, version: Path, control: TransferControl,
-                            name: String, source: String): Path {
+                            name: String, source: String, launcher: LauncherUpdateImage? = null): Path {
     val bundle = w.dir.resolve("payload")
     val stage = bundle.resolve("app")
     control.report(TransferMeter(name, "准备解压", detail = source))
@@ -79,14 +79,16 @@ internal fun extractRelease(w: ReleaseWorkspace, archive: Path, version: Path, c
                 }
             }
             releaseCheck(size == header.uncompressedSize && crc.value == header.crc) { "Corrupt ZIP entry: $path" }
-            if (parts.last().equals("victory.exe", ignoreCase = true)) {
+            if (launcher == null && parts.last().equals(ENGINE, ignoreCase = true)) {
                 releaseCheck(exe == null && size > 0) { "Ambiguous or empty victory.exe" }
                 exe = stage.relativize(target)
             }
         }
         meter.update(done, finish = true)
     }
-    val rel = exe ?: throw IOException("No victory.exe in the verified archive")
+    val image = launcher?.prepare(w, stage, dirs, files) ?: bundle
+    val rel = if (launcher != null) Path.of(LAUNCHER_EXE)
+        else Path.of("app").resolve(exe ?: throw IOException("No victory.exe in the verified archive"))
     control.report(TransferMeter(name, "发布安装", detail = source))
     for ((p, directory) in w.inventory(bundle, control::checkpoint)) {
         releaseCheck(if (directory) dirs.remove(p) else files.remove(p)) { "Unexpected staged entry: $p" }
@@ -98,7 +100,7 @@ internal fun extractRelease(w: ReleaseWorkspace, archive: Path, version: Path, c
     // its target replacement semantics are implementation-defined.
     releaseCheck(Files.notExists(version, NOFOLLOW_LINKS)) { "Install directory already exists: $version (not overwritten)" }
     control.beginCommit()
-    w.check(bundle, true); releaseDirs(version.parent)
-    Files.move(bundle, version)
-    return version.resolve("app").resolve(rel)
+    w.check(image, true); releaseDirs(version.parent)
+    Files.move(image, version)
+    return version.resolve(rel)
 }
