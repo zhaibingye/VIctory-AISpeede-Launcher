@@ -8,7 +8,7 @@ import java.awt.EventQueue
 import java.nio.file.Path
 import javax.swing.Timer
 
-internal enum class DownloadKind { ENGINE, GAME, DLSS, DRIVER, LAUNCHER }
+internal enum class DownloadKind { ENGINE, GAME, DLSS, LAUNCHER }
 internal enum class DownloadPhase { RUNNING, PAUSING, PAUSED, CANCELLING, FINALIZING, FAILED, DONE }
 internal data class DownloadCompletion(val path: Path?, val warning: String? = null)
 
@@ -24,8 +24,9 @@ internal data class DownloadRow(
     val working get() = phase in workingPhases
     val allRemoved get() = parts.isNotEmpty() && parts.values.all { it.removed }
     val canPause get() = managed && !split && phase == DownloadPhase.RUNNING
-    val canResume get() = managed && cleanup == null && (phase == DownloadPhase.FAILED ||
-        phase == DownloadPhase.PAUSED && (!dormant || parts.values.any { it.pending }))
+    // Do not disguise retrying a failed, possibly destructive part cleanup as resuming a transfer.
+    val canResume get() = managed && cleanup == null && parts.values.none { it.cleaning && !it.pending } &&
+        (phase == DownloadPhase.FAILED || phase == DownloadPhase.PAUSED && (!dormant || parts.values.any { it.pending }))
     val canControlParts get() = split && (phase == DownloadPhase.RUNNING || phase == DownloadPhase.PAUSED || phase == DownloadPhase.FAILED)
     // FINALIZING and DONE reject all commands. After a failed attempt, the worker's ownership
     // rules (not its former commit barrier) decide which staging files can be cleaned.
@@ -96,7 +97,7 @@ internal class DownloadCenter(val log: (String) -> Unit, val changed: () -> Unit
         val raw = slot.split?.partStates().orEmpty()
         slot.cleanups.keys.removeAll { raw[it]?.let { state -> state.removed && !state.pending } == true }
         return if (slot.cleanups.isEmpty()) raw else raw.mapValues { (part, state) ->
-            slot.cleanups[part]?.let { state.copy(actions = state.actions.intersect(setOf(it))) } ?: state
+            slot.cleanups[part]?.let { state.copy(actions = state.actions.intersect(setOf(it)), cleaning = true) } ?: state
         }
     }
     private fun flush(slot: Slot): Boolean {
@@ -174,7 +175,7 @@ internal class DownloadCenter(val log: (String) -> Unit, val changed: () -> Unit
     private fun logger(slot: Slot, attempt: Attempt): (String) -> Unit = { line ->
         EventQueue.invokeLater { if (current(slot, attempt) && !disposed) note(line) }
     }
-    // At most one live operation per kind. No idle pool threads and no shutdownNow interrupting a driver or purge.
+    // At most one live operation per kind. No idle pool threads or shutdownNow interrupting external work or purge.
     private fun background(kind: DownloadKind, action: () -> Unit) =
         Thread(action, "victory-transfer-${kind.name.lowercase()}").apply { isDaemon = false; start() }
 
@@ -228,7 +229,9 @@ internal class DownloadCenter(val log: (String) -> Unit, val changed: () -> Unit
     }
     fun resume(kind: DownloadKind) {
         edt(); if (disposed || closing) return
-        slots[kind]?.takeIf { it.row.canResume }?.let(::retry)
+        val slot = slots[kind] ?: return
+        val dirty = flush(slot)
+        if (slot.row.canResume) launch(slot) else if (dirty) publish()
     }
 
     fun part(kind: DownloadKind, part: SeedPart, action: PartAction, authorize: () -> Boolean = { true }) {
@@ -249,14 +252,14 @@ internal class DownloadCenter(val log: (String) -> Unit, val changed: () -> Unit
         }
     }
 
-    // Retry the same worker, preserving both payloads' independent modes. Never call the whole-job cancel().
-    private fun retry(slot: Slot) {
+    // Only the exit/launch drain can retry an accepted but failed cleanup without a new click
+    // on the exact part action. Manual whole-task resume never requests another cleanup.
+    private fun retryForDrain(slot: Slot) {
         flush(slot)
         for ((part, action) in slot.cleanups) {
             val state = slot.row.parts[part]
             if (state?.pending != true && (action !in state?.actions.orEmpty() || slot.split?.requestPart(part, action) != true)) {
                 fail(slot, "${part.title}的清理未确认，无法重试原操作。")
-                if (!closing) publish() // quiesce publishes after inspecting every slot
                 return
             }
         }
@@ -350,7 +353,7 @@ internal class DownloadCenter(val log: (String) -> Unit, val changed: () -> Unit
             val cleanup = slot.row.cleanup
             when {
                 slot.row.phase == DownloadPhase.RUNNING -> pauseDrained(slot)
-                slot.row.phase in setOf(DownloadPhase.FAILED, DownloadPhase.PAUSED) && needsDrain(slot) -> retry(slot)
+                slot.row.phase in setOf(DownloadPhase.FAILED, DownloadPhase.PAUSED) && needsDrain(slot) -> retryForDrain(slot)
                 slot.row.phase == DownloadPhase.FAILED && cleanup != null -> clean(slot, cleanup)
                 // PAUSED and ordinary FAILED already relinquished their files; leave resume data untouched.
             }

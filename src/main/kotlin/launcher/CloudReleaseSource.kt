@@ -14,7 +14,6 @@ import javax.net.ssl.HttpsURLConnection
 private const val CLOUD_HOST = "yp.shapi.vip"
 private const val CLOUD_SITE = "https://$CLOUD_HOST"
 private const val SHARE_ID = "JmtD"
-internal const val MANUAL_DOWNLOAD_URL = "$CLOUD_SITE/s/$SHARE_ID"
 internal const val CLOUD_SOURCE_LABEL = "备用网盘"
 internal const val MAX_RELEASE_ARCHIVE_BYTES = 8L shl 30
 
@@ -153,15 +152,5 @@ internal class CloudReleaseSource(private val open: (URI) -> HttpsURLConnection 
     private fun checkpoint(control: TransferControl?) {
         control?.checkpoint()
         if (Thread.currentThread().isInterrupted) throw InterruptedIOException("备用网盘请求已中断。")
-    }
-}
-
-/** Keep previous network diagnostics and expose the manual fallback only after the final source failed. */
-internal fun <T> cloudFallback(previous: IOException? = null, action: () -> T): T {
-    if (Thread.currentThread().isInterrupted) throw InterruptedIOException("备用网盘请求已中断。")
-    try { return action() } catch (e: IOException) {
-        if (Thread.currentThread().isInterrupted) throw e
-        throw ReleaseSourcesExhausted(listOfNotNull(previous?.message, "$CLOUD_SOURCE_LABEL 下载或检查失败：${e.message}").joinToString("\n"), e)
-            .also { if (previous != null) it.addSuppressed(previous) }
     }
 }

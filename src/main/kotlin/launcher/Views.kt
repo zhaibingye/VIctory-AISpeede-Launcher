@@ -21,7 +21,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.window.*
-import kotlinx.coroutines.launch
 import org.jetbrains.skia.Image as SkiaImage
 import java.awt.GraphicsEnvironment
 
@@ -30,8 +29,13 @@ private val destinations=mapOf(Section.HOME to Destination("启动",Mark.PLAY,"L
     Section.DATA to Destination("数据管理",Mark.FOLDER,"STORAGE"),Section.ABOUT to Destination("关于",Mark.INFO,"PROJECT"))
 @Composable internal fun LauncherView(app:LauncherState) {
     val positions=Section.entries.associateWith { key(it) { rememberScrollState() } }
-    val scope=rememberCoroutineScope()
     var donation by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(app.guideStep, app.page) {
+        if (app.guideStep != null && app.page == Section.HOME) positions.getValue(Section.HOME).scrollTo(0)
+    }
+    LaunchedEffect(app.downloadCenterRequest) {
+        if (app.page == Section.DOWNLOADS) positions.getValue(Section.DOWNLOADS).scrollTo(0)
+    }
     BoxWithConstraints(Modifier.fillMaxSize().background(CanvasBg)) {
         val compact=maxWidth < 860.dp
         Row(Modifier.fillMaxSize()) {
@@ -53,13 +57,14 @@ private val destinations=mapOf(Section.HOME to Destination("启动",Mark.PLAY,"L
                 }
                 HorizontalDivider(color=Line)
                 Row(Modifier.fillMaxWidth().background(Paper).padding(horizontal=16.dp,vertical=2.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-                    if(app.busy!=null) CircularProgressIndicator(Modifier.size(15.dp),strokeWidth=2.dp)
+                    val preparing = app.preparingMessage
+                    if(app.busy!=null || preparing != null) CircularProgressIndicator(Modifier.size(15.dp),strokeWidth=2.dp)
                     else Box(Modifier.size(8.dp).background(if(app.status.startsWith("未完成")) Color(0xFFB44B32) else Accent,CircleShape))
-                    Text(app.status,Modifier.weight(1f),color=Muted,fontSize=13.sp,lineHeight=18.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
-                    TaskCenterLink(app) {
-                        app.page=Section.DOWNLOADS
-                        scope.launch { positions.getValue(Section.DOWNLOADS).scrollTo(0) }
-                    }
+                    Text(preparing ?: app.status,Modifier.weight(1f),color=Muted,fontSize=13.sp,lineHeight=18.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
+                    if (app.canCancelPrecompile && app.page != Section.HOME)
+                        TextButton(onClick=app::cancelPrecompile) { Text("取消预编译") }
+                    else if (preparing != null) TextButton(onClick=app::cancelAutomaticLaunch) { Text("取消自动启动") }
+                    TaskCenterLink(app, app::showDownloadCenter)
                     TextButton(onClick={ app.showLogs=true }) { Symbol(Mark.LOG,Modifier.size(16.dp)); Spacer(Modifier.width(5.dp));Text("任务记录") }
                 }
             }

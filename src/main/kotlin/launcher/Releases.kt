@@ -64,46 +64,42 @@ object Releases {
     private data class Published(val time: Instant, val id: Long, val meta: JsonObject)
     private val publicationOrder = compareBy<Published>({ it.time }, { it.id })
 
-    fun latest(log: (String) -> Unit): Release = latest(log, CloudReleaseSource.official)
+    fun latest(log: (String) -> Unit): Release = latest(log, CloudReleaseSource.official, DownloadPriority.AUTO.resolved())
 
     internal fun latest(log: (String) -> Unit, cloud: CloudReleaseSource?,
-                        open: (URI) -> HttpsURLConnection = ::connect): Release = try {
-        latestFromGitHub(log, open)
-    } catch (e: IOException) {
-        if (cloud == null) throw e
-        cloudFallback(e) {
-            cloud.latest(CloudPackage.TRANSLATOR).release.also {
+                        priority: DownloadPriority = DownloadPriority.GITHUB,
+                        open: (URI) -> HttpsURLConnection = ::connect): Release =
+        cycleSources("获取转译器版本", priority.sources(cloud != null), log) { source, _, _ ->
+            if (source == ReleaseSource.CLOUD) checkNotNull(cloud).latest(CloudPackage.TRANSLATOR).release.also {
                 it.fromCloud = true
                 log("备用网盘最新版：${it.tag} · ${it.name}")
-            }
+            } else latestFromGitHub(source.proxy, log, open)
         }
-    }
 
     /** Each attempt reads a coherent list from one source: never combine pages from different caches. */
-    private fun latestFromGitHub(log: (String) -> Unit, open: (URI) -> HttpsURLConnection): Release =
-        attempts("获取转译器版本", log) { proxy, _ ->
-            var newest: Published? = null
-            for (page in 1..1000) {
-                val (count, candidate) = request("$API?per_page=100&page=$page", proxy, json = true, open = open) { bytes ->
-                    parseJson(bytes) { json ->
-                        val entries = json.asJsonArray
-                        val best = entries.asSequence().mapNotNull { entry ->
-                            val meta = entry.asJsonObject
-                            if (meta.githubFlag("draft") != false) return@mapNotNull null
-                            val published = meta.githubText("published_at") ?: return@mapNotNull null
-                            Published(Instant.parse(published), meta["id"].asLong, meta)
-                        }.maxWithOrNull(publicationOrder)
-                        entries.size() to best
-                    }
-                }
-                if (candidate != null && (newest == null || publicationOrder.compare(candidate, newest) > 0)) newest = candidate
-                if (count < 100) {
-                    val best = newest ?: fail("No published releases found")
-                    return@attempts select(best.meta, !proxy).also { log("最新发布：${it.tag} · ${it.name}") }
+    private fun latestFromGitHub(proxy: Boolean, log: (String) -> Unit, open: (URI) -> HttpsURLConnection): Release {
+        var newest: Published? = null
+        for (page in 1..1000) {
+            val (count, candidate) = request("$API?per_page=100&page=$page", proxy, json = true, open = open) { bytes ->
+                parseJson(bytes) { json ->
+                    val entries = json.asJsonArray
+                    val best = entries.asSequence().mapNotNull { entry ->
+                        val meta = entry.asJsonObject
+                        if (meta.githubFlag("draft") != false) return@mapNotNull null
+                        val published = meta.githubText("published_at") ?: return@mapNotNull null
+                        Published(Instant.parse(published), meta["id"].asLong, meta)
+                    }.maxWithOrNull(publicationOrder)
+                    entries.size() to best
                 }
             }
-            fail("Release history is too large to determine the latest release safely")
+            if (candidate != null && (newest == null || publicationOrder.compare(candidate, newest) > 0)) newest = candidate
+            if (count < 100) {
+                val best = newest ?: fail("No published releases found")
+                return select(best.meta, !proxy).also { log("最新发布：${it.tag} · ${it.name}") }
+            }
         }
+        fail("Release history is too large to determine the latest release safely")
+    }
 
     private fun select(meta: JsonObject, official: Boolean): Release {
         if (meta.githubFlag("draft") != false || meta.githubText("published_at") == null) fail("Unpublished release")
@@ -137,14 +133,14 @@ object Releases {
     }
 
     /** The UI can construct this on the EDT. Files, locks and connections are opened only by run/cancel. */
-    internal fun transfer(release: Release, destination: Path): ManagedTransfer =
-        ReleaseTransfer(release, destination, stateDir.resolve("engine-transfers"), cloud = CloudReleaseSource.official)
+    internal fun transfer(release: Release, destination: Path, priority: DownloadPriority = DownloadPriority.AUTO.resolved()): ManagedTransfer =
+        ReleaseTransfer(release, destination, stateDir.resolve("engine-transfers"), cloud = CloudReleaseSource.official, priority = priority)
 
     fun install(release: Release, destination: Path, log: (String) -> Unit): Path =
         transfer(release, destination).run(TransferControl({}), log)
 
     internal fun expectedDigest(release: Release, control: TransferControl, log: (String) -> Unit,
-                                open: (URI) -> HttpsURLConnection): String {
+                                open: (URI) -> HttpsURLConnection, rounds: Int = RELEASE_ROUNDS): String {
         control.checkpoint()
         var proof = release.officialProof
         proof?.digest?.let { return it }
@@ -155,7 +151,7 @@ object Releases {
             "v0.1.28-beta" to "Victory-AISpeed-XSS-beta.0.1.28-windows-x64.zip" ->
                 return "2446c8d0236714d16555bb8df43f0ad7b2906e19ccec694f6bf36dfabeb7a77a"
         }
-        return attempts("获取转译器校验值", log, control) { proxy, source ->
+        return attempts("获取转译器校验值", log, control, rounds) { proxy, source ->
             control.report(TransferMeter(release.name, "获取 SHA-256", detail = source))
             // Prefer official metadata, including for a release discovered through the proxy.
             if (!proxy && proof == null) {
@@ -163,7 +159,10 @@ object Releases {
                     val matched = request("$API/tags/${segment(release.tag)}", false, json = true, control = control, open = open) { bytes ->
                         parseJson(bytes) { select(it.asJsonObject, true) }
                     }
-                    if (matched == release) proof = matched.officialProof
+                    if (matched == release) {
+                        proof = matched.officialProof
+                        release.officialProof = proof // do not forget an official manifest pin in the next cycle
+                    }
                 } catch (e: IOException) {
                     control.checkpoint()
                     log("Official digest unavailable; checking official SHA256SUMS: ${e.message}")
@@ -219,27 +218,37 @@ object Releases {
             !safePart(release.name) || !windowsZip.containsMatchIn(release.name)) fail("Unsafe or unsupported release identity")
     }
 
-    internal fun <T> attempts(label: String, log: (String) -> Unit, control: TransferControl? = null,
-                              rounds: Int = 3, action: (proxy: Boolean, source: String) -> T): T {
+    /** One initial cycle plus one retry by default; cloud is in the cycle, not outside it. */
+    internal fun <T> cycleSources(label: String, sources: List<ReleaseSource>, log: (String) -> Unit = {},
+                                  control: TransferControl? = null, rounds: Int = RELEASE_ROUNDS,
+                                  action: (ReleaseSource, String, Int) -> T): T {
         var last: IOException? = null
         val failures = mutableListOf<String>()
         repeat(rounds) { round ->
-            for (proxy in listOf(false, true)) {
+            for (source in sources) {
                 checkRequest(control)
-                val source = "${if (proxy) "gh-proxy.com" else "GitHub"} (${round + 1}/$rounds)"
-                log("$label: $source")
-                try { return action(proxy, source) } catch (e: IOException) {
-                    control?.checkpoint()
+                val detail = "${source.title} (${round + 1}/$rounds)"
+                log("$label：$detail")
+                try { return action(source, detail, round) }
+                catch (e: IOException) {
+                    checkRequest(control)
                     last = e
-                    failures += "$source：${e.message}"
-                    log("$label: ${e.message}")
+                    val note = "$detail：${(e.localizedMessage ?: e.toString()).take(700)}"
+                    failures += note
+                    log("$label：$note")
                 }
             }
         }
-        val summary = if (rounds == 1) "GitHub 官方源与 gh 代理各尝试一次，均未成功。"
-                      else "官方源与镜像均已重试三轮，请手动重试。"
-        throw ReleaseSourcesExhausted("$label：$summary\n${if (rounds == 1) failures.joinToString("\n") else last?.message}", last)
+        val order = sources.joinToString(" → ") { it.title }
+        throw ReleaseSourcesExhausted("$label：$order 已尝试 $rounds 轮，均未成功。\n${failures.joinToString("\n")}", last)
     }
+
+    // The archive source preference never changes the trust order for a SHA-256.
+    internal fun <T> attempts(label: String, log: (String) -> Unit, control: TransferControl? = null,
+                              rounds: Int = RELEASE_ROUNDS, action: (proxy: Boolean, source: String) -> T): T =
+        cycleSources(label, DownloadPriority.GITHUB.sources(false), log, control, rounds) { source, detail, _ ->
+            action(source.proxy, detail)
+        }
 
     internal fun <T> releaseJson(url: String, proxy: Boolean, open: (URI) -> HttpsURLConnection, decode: (JsonObject) -> T): T =
         request(url, proxy = proxy, json = true, open = open) { bytes ->

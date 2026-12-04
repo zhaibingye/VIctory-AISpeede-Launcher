@@ -5,6 +5,9 @@ import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /** Check the v0.1.31 play contract with simulated adapters; no binaries or GPU queries run here. */
 class LaunchOptionsTest {
@@ -24,6 +27,12 @@ class LaunchOptionsTest {
         assertEquals(command + listOf("--set", "VICTORY_BVH_BUILDER=1"), args(inherit, bvh to "1"))
         assertEquals(command + listOf("--set", "VICTORY_BVH_BUILDER=0"), args(inherit, bvh to "0"))
         assertEquals(command + listOf("--set", "VICTORY_F1_LANGUAGE=en"), args(inherit, language to "en"))
+    }
+
+    @Test fun explicitMouseCaptureUsesTheVerifiedTranslatorOverride() {
+        assertEquals(command + listOf("--set", "VICTORY_MOUSE_CAPTURE=1"), args(inherit, mouseCapture to "1"))
+        assertEquals(command + listOf("--set", "VICTORY_MOUSE_CAPTURE=0"), args(inherit, mouseCapture to "0"))
+        assertEquals(command, args(inherit, mouseCapture to "default"))
     }
 
     @Test fun changingQualityDoesNotSelectASuperResolutionBackend() {
@@ -46,7 +55,20 @@ class LaunchOptionsTest {
     private fun report(name: String, vendor: String = "10DE", hags: String = "on", sm: Int? = 0x66, flags: Int = 0): GpuReport {
         val unavailable = ComponentFiles(null, emptyList())
         val gpu = RenderGpu(name, "0000000000000001", "PCI\\VEN_${vendor}&DEV_1234&SUBSYS_00000000&REV_00", flags, sm, hags)
-        return GpuReport(Path.of("unused"), gpu, null, GraphicsFiles(unavailable, unavailable, unavailable, unavailable))
+        return GpuReport(gpu, null, GraphicsFiles(unavailable, unavailable, unavailable, unavailable))
+    }
+
+    @Test fun defaultGraphicsDoNotBlockLaunchOnShaderModelOrProbeFailure() {
+        val low = report("GeForce RTX 5090", sm = 0x65)
+        val unknown = report("unknown", sm = null)
+        val failed = GpuReport(null, "probe failed", unknown.files)
+        for (r in listOf(null, low, unknown, failed, report("software", flags = 2))) {
+            assertNull(Graphics.review(r, "default", "default"))
+            assertNull(Graphics.review(r, "off", "auto"))
+        }
+        // A hand-selected feature still checks its own requirements, not the OS gate.
+        assertNull(Graphics.review(low, "dlss", "default"))
+        assertTrue(assertNotNull(Graphics.review(unknown, "fsr", "default")).contains("FidelityFX"))
     }
 
     private fun dlssMultipliers(report: GpuReport?) = FrameGeneration.entries
@@ -83,6 +105,13 @@ class LaunchOptionsTest {
             configureUpscalerCheck(environment, fg)
             assertEquals(if (fg) paths else paths + ("VICTORY_STREAMLINE_PRESENT" to "1"), environment)
         }
+    }
+
+    @Test fun shaderScanRetainsThePlayCacheLocationButNotDiagnosisModes() {
+        val paths = mapOf("VICTORY_CONFIG" to "my game cache.toml", "victory_cache_dir" to "cache folder", "PATH" to "system")
+        val env = (paths + mapOf("VICTORY_AUDIO_CAPTURE" to "1", "VICTORY_HOST_WAVE" to "32")).toMutableMap()
+        keepPlayEnvironment(env)
+        assertEquals(paths, env)
     }
 
     @Test fun unsupportedSavedChoiceDoesNotSendFrameGenerationArguments() {

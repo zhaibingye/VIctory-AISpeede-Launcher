@@ -33,8 +33,10 @@ scripts/public/support/EE-Runtime.ps1
 settings.gradle
 src/main/kotlin/launcher/CloudReleaseSource.kt
 src/main/kotlin/launcher/DownloadCenter.kt
+src/main/kotlin/launcher/DownloadRoutes.kt
 src/main/kotlin/launcher/Graphics.kt
 src/main/kotlin/launcher/HostDialogs.kt
+src/main/kotlin/launcher/LaunchPreparation.kt
 src/main/kotlin/launcher/LauncherInstance.kt
 src/main/kotlin/launcher/LauncherState.kt
 src/main/kotlin/launcher/LauncherUpdates.kt
@@ -45,6 +47,7 @@ src/main/kotlin/launcher/PartTransfer.kt
 src/main/kotlin/launcher/PrivateQbit.kt
 src/main/kotlin/launcher/QbitRuntime.kt
 src/main/kotlin/launcher/ReleaseArchive.kt
+src/main/kotlin/launcher/ReleaseRanges.kt
 src/main/kotlin/launcher/Releases.kt
 src/main/kotlin/launcher/ReleaseTransfer.kt
 src/main/kotlin/launcher/ReleaseWorkspace.kt
@@ -71,16 +74,16 @@ src/main/kotlin/launcher/Views.kt
 src/main/resources/donate/wx.png
 src/main/resources/donate/zfb.jpg
 src/main/resources/ee-ci-runtime.sha256
-src/main/resources/graphics/repair-display.ps1
 src/main/resources/icons/launcher.svg
 src/main/resources/launcher-version.txt
 src/main/resources/tracker.txt
 src/test/kotlin/launcher/CloudReleaseSourceTest.kt
 src/test/kotlin/launcher/ContributionGoalTest.kt
-src/test/kotlin/launcher/DriverRepairTest.kt
 src/test/kotlin/launcher/LaunchOptionsTest.kt
+src/test/kotlin/launcher/LaunchPreparationTest.kt
 src/test/kotlin/launcher/LauncherHandoffTest.kt
 src/test/kotlin/launcher/LauncherUpdateTest.kt
+src/test/kotlin/launcher/ParallelReleaseTest.kt
 src/test/kotlin/launcher/QbitRuntimeTest.kt
 src/test/kotlin/launcher/ReleaseTransferTest.kt
 src/test/kotlin/launcher/SeedBackendTest.kt
@@ -89,6 +92,7 @@ src/test/kotlin/launcher/SplitDownloadCenterTest.kt
 src/test/kotlin/launcher/TorrentMultipartTest.kt
 src/test/kotlin/launcher/TorrentPartsTest.kt
 src/test/kotlin/launcher/TorrentTransferTest.kt
+src/test/kotlin/launcher/TranslatorQueryTest.kt
 third-party-notices/Apache-2.0.txt
 third-party-notices/ee-ci/ee/expected-lite/LICENSE.txt
 third-party-notices/ee-ci/ee/expected-lite/NOTICE.txt

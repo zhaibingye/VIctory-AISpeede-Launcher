@@ -112,7 +112,11 @@ class Torrents internal constructor(val tools: Path, val state: Path, gameHash: 
                 if (!plan.values.all { it == TorrentIntent.READY } && plan.none { (p, m) -> !parts.blocked(p) &&
                         (m == TorrentIntent.DOWNLOAD || m.cleaning || m == TorrentIntent.PAUSING) }) throw PairDormant()
                 // Before loading ANY fastresume, check both complete trees, including configuration.
-                o.verify(::active)
+                try { o.verify(::active) }
+                catch (e: CancellationException) { throw e }
+                catch (e: Exception) {
+                    throw IOException("无法安全续传；请保留暂存文件，不要用「清除下载内容」尝试恢复。\n${e.message}", e)
+                }
                 o.remove(::active) { it.startsWith(o.image) || it.startsWith(o.scratch) || it == o.seedManifest || it == o.seedMeta || it == o.archiveMeta }
                 try { o.mkdir(o.job); o.mkdir(o.work) } finally { o.save() }
                 expectProfile(o, o.job, o.id, emptyList())
@@ -164,9 +168,15 @@ class Torrents internal constructor(val tools: Path, val state: Path, gameHash: 
                 throw dormant
             } catch (e: Exception) {
                 if (e !is CancellationException || parts.plan().values.all { it == TorrentIntent.READY }) parts.invalidateJointProofs()
-                if (e !is CancellationException && e !is PairRemoved)
-                    for ((part, mode) in parts.plan()) if (mode == TorrentIntent.DOWNLOAD || mode == TorrentIntent.READY)
-                        parts.error(part, mode, e.message ?: "无法继续")
+                if (e !is CancellationException && e !is PairRemoved) {
+                    for ((part, mode) in parts.plan()) {
+                        val detail = e.message ?: "无法继续"
+                        if (mode == TorrentIntent.DOWNLOAD || mode == TorrentIntent.READY) parts.error(part, mode, detail)
+                        if (e is TorrentWritePending && (mode.cleaning || mode == TorrentIntent.PAUSING) &&
+                            pair.any { it.part == part && e.path.startsWith(o.work.resolve(it.folder)) })
+                            parts.error(part, mode, detail)
+                    }
+                }
                 throw e
             } finally {
                 // Close the acceptance window BEFORE the final save; even a shutdown checkpoint

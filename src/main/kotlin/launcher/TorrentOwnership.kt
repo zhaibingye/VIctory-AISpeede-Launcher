@@ -2,13 +2,19 @@ package launcher
 
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.sun.nio.file.ExtendedOpenOption.NOSHARE_DELETE
+import com.sun.nio.file.ExtendedOpenOption.NOSHARE_WRITE
 import java.io.IOException
 import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
 import java.nio.file.*
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.attribute.UserDefinedFileAttributeView
 import java.util.UUID
+
+internal class TorrentWritePending(val path: Path, cause: IOException) :
+    IOException("暂存文件仍被占用，未确认写盘已结束：$path", cause)
 
 /** Positive, per-destination ownership ledger. A filename that might be produced on the next run is NOT
  * deletion authority. Freeze actual, approved engine outputs at shutdown, then compare identities on purge.
@@ -169,7 +175,8 @@ internal class TorrentOwnership private constructor(val record: Path, private va
         for (r in roots) {
             val missing = if (requireComplete) owned.keys.filter { it.startsWith(r) }.toMutableSet() else null
             scan(r, active) { p, a ->
-                require(stamp(p, a) == owned[p]) { "Foreign or modified torrent workspace entry (not removed): $p" }
+                val expected = owned[p]
+                require(expected != null && stamp(p, a) == expected) { "暂存文件与任务记录不符，未删除或接管：$p" }
                 missing?.remove(p)
             }
             require(missing.isNullOrEmpty()) { "Files missing from staged image: ${missing?.first()}" }
@@ -178,21 +185,33 @@ internal class TorrentOwnership private constructor(val record: Path, private va
 
     /** qBit may atomically rewrite its INI/fastresume and rename an incomplete download. Only these native
      * writer paths may change identity during this attempt, and only after a clean preflight. */
-    fun freezeEngine(roots: List<Path> = listOf(job, work)) {
+    fun freezeEngine(roots: List<Path> = listOf(job, work), liveStop: Boolean = false) {
         val errors = mutableListOf<String>()
-        fun problem(p: Path, e: Exception) { if (errors.size < 8) errors += "$p: ${e.message}" }
+        fun problem(p: Path, e: Exception) {
+            if (e is TorrentWritePending) throw e
+            if (errors.size < 8) errors += "$p: ${e.message}"
+        }
+        fun capture(p: Path, a: BasicFileAttributes) {
+            val old = owned[p]
+            if (old != null && a.isDirectory) require(stamp(p, a) == old) { "Workspace directory replaced" }
+            else if (writers[p] == a.isDirectory) {
+                // Ordinary payload files can grow, but an imported replacement is not a continuation.
+                val nativeReplacement = p.startsWith(job) // Qt atomically replaces configuration and resume records
+                val now = stamp(p, a, old == null || nativeReplacement)
+                require(old == null || nativeReplacement || now.take(75) == old.take(75)) { "Payload identity changed" }
+                owned[p] = now
+            } else require(old != null && old == stamp(p, a)) { "Unrecognized qBittorrent output" }
+        }
         for (r in roots) {
             try {
                 scan(r, {}, ::problem) { p, a ->
-                    val old = owned[p]
-                    if (old != null && a.isDirectory) require(stamp(p, a) == old) { "Workspace directory replaced" }
-                    else if (writers[p] == a.isDirectory) {
-                        // Ordinary payload files can grow, but an imported replacement is not a continuation.
-                        val nativeReplacement = p.startsWith(job) // Qt atomically replaces configuration and resume records
-                        val now = stamp(p, a, old == null || nativeReplacement)
-                        require(old == null || nativeReplacement || now.take(75) == old.take(75)) { "Payload identity changed" }
-                        owned[p] = now
-                    } else require(old != null && old == stamp(p, a)) { "Unrecognized qBittorrent output" }
+                    if (liveStop && a.isRegularFile && writers[p] == false) {
+                        // EE sets stoppedDL/stoppedUP before libtorrent's asynchronous disk flush.
+                        // In particular NTFS can change last-write time when the last writer closes.
+                        val guard = try { FileChannel.open(p, StandardOpenOption.READ, NOFOLLOW_LINKS, NOSHARE_WRITE, NOSHARE_DELETE) }
+                        catch (e: IOException) { throw TorrentWritePending(p, e) }
+                        guard.use { capture(p, TorrentFiles.attrs(p)) }
+                    } else capture(p, a)
                 }
             } catch (e: Exception) { problem(r, e) }
         }
@@ -202,11 +221,14 @@ internal class TorrentOwnership private constructor(val record: Path, private va
         if (errors.isNotEmpty()) throw IOException(errors.joinToString("; "))
     }
 
-    /** The hash has stopped (or disappeared). Do not grant native write authority over files
-     * left in a paused/cancelled folder for the remainder of its sibling's live session. */
+    /** The hash has stopped (or disappeared). Revoke write slots before trusting the pause or
+     * deleting anything. If a native handle still has access, retry the snapshot or close the client. */
     fun quiesce(root: Path) {
         if (writers.keys.none { it.startsWith(root) }) return
-        try { freezeEngine(listOf(root)) } finally { writers.keys.removeIf { it.startsWith(root) } }
+        var waiting = false
+        try { freezeEngine(listOf(root), liveStop = true) }
+        catch (e: TorrentWritePending) { waiting = true; throw e }
+        finally { if (!waiting) writers.keys.removeIf { it.startsWith(root) } }
     }
 
     /** Delete only positively owned leaves and EMPTY directories, checking every ancestor from the volume.

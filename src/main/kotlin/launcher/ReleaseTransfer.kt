@@ -15,9 +15,6 @@ import java.util.HexFormat
 import javax.net.ssl.HttpsURLConnection
 import kotlin.math.ceil
 
-private val contentRange = Regex("bytes ([0-9]+)-([0-9]+)/([0-9]+)", RegexOption.IGNORE_CASE)
-private val strongETag = Regex("\"[!#-~]{0,512}\"") // no W/ tags, control bytes, or embedded quote
-
 /** Phase-local rates, excluding retained bytes. Never invent a total for a chunked response. */
 internal class ReleaseMeter(private val control: TransferControl, private val name: String, private val phase: String,
                             initial: Long, private val total: Long?, private val source: String) {
@@ -41,6 +38,7 @@ internal class ReleaseMeter(private val control: TransferControl, private val na
 internal class ReleaseTransfer(private val release: Release, destination: Path, stateHome: Path,
                               private val launcher: LauncherUpdateImage? = null,
                               private val cloud: CloudReleaseSource? = null,
+                              private val priority: DownloadPriority = DownloadPriority.GITHUB,
                               private val open: (URI) -> HttpsURLConnection = Releases::connect) : ManagedTransfer {
     private val root = destination.toAbsolutePath().normalize()
     private val index = ReleaseIndex(stateHome.toAbsolutePath().normalize(), root, release,
@@ -52,7 +50,7 @@ internal class ReleaseTransfer(private val release: Release, destination: Path, 
     }
 
     private val cloudOnly get() = launcher?.update?.fromCloud ?: release.fromCloud
-    override val keepsPartialProgress get() = launcher == null && !cloudOnly
+    override val keepsPartialProgress get() = !cloudOnly
 
     override fun cancel(purge: Boolean, log: (String) -> Unit) {
         if (purge) index.locked { index.purge() }
@@ -79,32 +77,35 @@ internal class ReleaseTransfer(private val release: Release, destination: Path, 
     private class StagedArchive(val file: Path, val lease: FileChannel, val source: String, val shaChecked: Boolean)
 
     private fun stageArchive(w: ReleaseWorkspace, control: TransferControl, log: (String) -> Unit): StagedArchive {
-        if (!cloudOnly) try {
-            return stageGitHub(w, control, log)
-        } catch (e: ReleaseSourcesExhausted) {
-            if (cloud == null) throw e
-            log("GitHub 官方与 gh 代理均未成功，尝试备用网盘上的同一版本。")
-            return cloudFallback(e) { stageCloud(w, control, cloud) }
+        // A version known only through the netdisk has not been confirmed on either GitHub route.
+        val routes = if (cloudOnly) listOf(ReleaseSource.CLOUD) else priority.sources(cloud != null)
+        var slots: Map<ReleaseSource, Slot>? = null
+        var digestFailure: Pair<Int, IOException>? = null
+        return Releases.cycleSources("下载 ${release.name}", routes, log, control) { route, detail, round ->
+            if (route == ReleaseSource.CLOUD) {
+                stageCloud(w, control, cloud ?: throw IOException("备用网盘不可用。"), detail)
+            } else {
+                control.retainPartialProgress(true)
+                if (slots == null) {
+                    digestFailure?.takeIf { it.first == round }?.let { throw it.second }
+                    val expected = try {
+                        launcher?.update?.digest ?: Releases.expectedDigest(release, control, log, open, rounds = 1)
+                    } catch (e: IOException) { digestFailure = round to e; throw e }
+                    slots = routes.filter { it != ReleaseSource.CLOUD }.associateWith { Slot(w, it, expected, control) }
+                    // A pause during checksum/extraction needs no network, even if the other source is preferred.
+                    slots.values.firstNotNullOfOrNull { it.verifiedIfComplete("${it.source} · 本地缓存") }?.let { return@cycleSources it }
+                }
+                val slot = checkNotNull(slots).getValue(route)
+                control.report(TransferMeter(release.name, "连接下载源", detail = detail))
+                slot.download(detail)
+                slot.verifiedIfComplete(detail) ?: throw IOException("SHA-256 mismatch for ${release.name}")
+            }
         }
-        return cloudFallback { stageCloud(w, control, cloud ?: throw IOException("备用网盘不可用。")) }
     }
 
-    private fun stageGitHub(w: ReleaseWorkspace, control: TransferControl, log: (String) -> Unit): StagedArchive {
-        val expected = launcher?.update?.digest ?: Releases.expectedDigest(release, control, log, open)
-        val slots = listOf(Slot(w, false, expected, control), Slot(w, true, expected, control))
-        // A pause during checksum/extraction needs no network on resume, even for a mirror download.
-        val cached = slots.firstNotNullOfOrNull { it.verifiedIfComplete("${it.source} · 本地缓存") }
-        return cached ?: Releases.attempts("下载 ${release.name}", log, control, rounds = if (launcher == null) 3 else 1) { proxy, source ->
-            val slot = slots[if (proxy) 1 else 0]
-            control.report(TransferMeter(release.name, "连接下载源", detail = source))
-            slot.download(source)
-            slot.verifiedIfComplete(source) ?: throw IOException("SHA-256 mismatch for ${release.name}")
-        }
-    }
-
-    private fun stageCloud(w: ReleaseWorkspace, control: TransferControl, source: CloudReleaseSource): StagedArchive {
+    private fun stageCloud(w: ReleaseWorkspace, control: TransferControl, source: CloudReleaseSource, detail: String): StagedArchive {
         val product = if (launcher == null) CloudPackage.TRANSLATOR else CloudPackage.LAUNCHER
-        val label = "$CLOUD_SOURCE_LABEL · 不查 SHA-256"
+        val label = "$detail · 不查 SHA-256"
         control.restartOnResume()
         control.report(TransferMeter(release.name, "连接下载源", detail = label))
         val asset = source.matching(product, release, control)
@@ -147,11 +148,19 @@ internal class ReleaseTransfer(private val release: Release, destination: Path, 
         return pos
     }
 
+    private sealed interface BodyReceipt {
+        data object Complete : BodyReceipt
+        data object RetryFull : BodyReceipt
+        data class Parallel(val representation: RangeRepresentation) : BodyReceipt
+    }
+
     /** Sources have separate, digest-bound representations. Never carry If-Range across mirrors. */
-    private inner class Slot(val w: ReleaseWorkspace, val proxy: Boolean, val expected: String, val control: TransferControl) {
-        val source = if (proxy) "gh-proxy.com" else "GitHub"
+    private inner class Slot(val w: ReleaseWorkspace, route: ReleaseSource, val expected: String, val control: TransferControl) {
+        val source = route.title
+        private val proxy = route.proxy
         private val key = if (proxy) "mirror." else "official."
         private val file = w.dir.resolve("${key}part")
+        private val url = launcher?.update?.url ?: Releases.assetUrl(release, release.name)
         private fun get(name: String) = w.state.getProperty(key + name)
         private fun set(name: String, value: String?) {
             if (value == null) w.state.remove(key + name) else w.state.setProperty(key + name, value)
@@ -164,7 +173,11 @@ internal class ReleaseTransfer(private val release: Release, destination: Path, 
         fun verifiedIfComplete(detail: String): StagedArchive? {
             if (get("sha256") != expected || Files.notExists(file, NOFOLLOW_LINKS)) return null
             val size = size()
-            if (size !in 1..MAX_RELEASE_ARCHIVE_BYTES || (get("complete") != "yes" && get("total")?.toLongOrNull() != size)) return null
+            if (size !in 1..MAX_RELEASE_ARCHIVE_BYTES) return null
+            if (get("ranges") != null) {
+                // Parallel writes can extend a file to its full size before earlier ranges are present.
+                if (get("complete") != "yes" || retainedRanges()?.finished() != true) return null
+            } else if (get("complete") != "yes" && get("total")?.toLongOrNull() != size) return null
             val lease = releaseChannel(file, write = false)
             try {
                 w.check(file, false)
@@ -187,37 +200,88 @@ internal class ReleaseTransfer(private val release: Release, destination: Path, 
             lease.close(); return null
         }
 
-        fun download(detail: String) {
-            // Launcher updates make one full request per source. Only the translator has a
-            // Range-to-full fallback within a source attempt.
-            val retained = if (keepsPartialProgress && !Files.notExists(file, NOFOLLOW_LINKS)) size() else 0
-            val tag = get("etag")?.takeIf(strongETag::matches)
-            if (get("sha256") == expected && retained in 1 until MAX_RELEASE_ARCHIVE_BYTES && tag != null) {
-                if (receive(retained, tag, detail)) return
-                control.checkpoint() // changed representation / unsatisfiable Range; request a clean 200 once
-            }
-            releaseCheck(receive(0, null, detail)) { "Invalid full response from $source" }
+        private fun retainedRanges(): ReleaseRanges? {
+            if (get("sha256") != expected || Files.notExists(file, NOFOLLOW_LINKS)) return null
+            val offsets = get("ranges")?.split(',')?.map { it.toLongOrNull() ?: return null } ?: return null
+            val total = get("total")?.toLongOrNull()?.takeIf { it in MIN_PARALLEL_RELEASE_BYTES..MAX_RELEASE_ARCHIVE_BYTES } ?: return null
+            val tag = get("etag")?.takeIf(releaseETag::matches) ?: return null
+            val endpoint = get("endpoint") ?: return null
+            return ReleaseRanges(RangeRepresentation(total, tag, endpoint), offsets).takeIf { it.consistentWith(size()) }
         }
 
-        private fun receive(offset: Long, tag: String?, detail: String): Boolean {
+        private fun receiveRanges(ranges: ReleaseRanges, detail: String, resume: Boolean): Boolean {
+            w.writer(file, create = !resume && Files.notExists(file, NOFOLLOW_LINKS)).use { out ->
+                val rep = ranges.representation
+                if (!resume) {
+                    set("sha256", null); index.save(w.state)
+                    out.truncate(0)
+                } else releaseCheck(ranges.consistentWith(out.size())) { "Parallel staging file changed" }
+                set("sha256", expected); set("etag", rep.tag); set("endpoint", rep.endpoint); set("total", rep.total.toString())
+                set("complete", null); set("ranges", ranges.positions().joinToString(",")); index.save(w.state)
+                var complete = false
+                try {
+                    ranges.receive(release.name, detail, url, proxy, out, control, open)
+                    complete = true
+                } catch (_: RangeUnavailable) {
+                    return false
+                } finally {
+                    // Workers have all joined. Save partial intervals only after flushing them to disk.
+                    if (!Thread.currentThread().isInterrupted) {
+                        out.force(false)
+                        set("ranges", ranges.positions().joinToString(","))
+                        set("complete", if (complete) "yes" else null)
+                        index.save(w.state)
+                    }
+                }
+                return true
+            }
+        }
+
+        fun download(detail: String) {
+            val previous = retainedRanges()
+            if (previous != null) {
+                if (receiveRanges(previous, detail, resume = true)) return
+                downloadFull(detail)
+                return
+            }
+            val retained = if (get("ranges") == null && !Files.notExists(file, NOFOLLOW_LINKS)) size() else 0
+            val tag = get("etag")?.takeIf(releaseETag::matches)
+            if (get("sha256") == expected && retained in 1 until MAX_RELEASE_ARCHIVE_BYTES && tag != null) {
+                if (receive(retained, tag, detail) == BodyReceipt.Complete) return
+                // Leave the prefix alone until the full response stream actually opens.
+                downloadFull(detail)
+                return
+            }
+            when (val reply = receive(0, null, detail, allowParallel = true)) {
+                BodyReceipt.Complete -> Unit
+                is BodyReceipt.Parallel -> if (!receiveRanges(ReleaseRanges(reply.representation), detail, resume = false)) downloadFull(detail)
+                BodyReceipt.RetryFull -> throw IOException("Invalid full response from $source")
+            }
+        }
+
+        private fun downloadFull(detail: String) {
+            control.checkpoint()
+            releaseCheck(receive(0, null, "$detail · 单线程") == BodyReceipt.Complete) { "Invalid full response from $source" }
+        }
+
+        private fun receive(offset: Long, tag: String?, detail: String, allowParallel: Boolean = false): BodyReceipt {
             val headers = if (tag == null) emptyMap() else mapOf("Range" to "bytes=$offset-", "If-Range" to tag)
-            val url = launcher?.update?.url ?: Releases.assetUrl(release, release.name)
             return Releases.exchange(url, proxy, false, control, headers, open) { c, status ->
-                val receivedTag = c.getHeaderField("ETag")?.takeIf(strongETag::matches)
+                val receivedTag = c.getHeaderField("ETag")?.takeIf(releaseETag::matches)
                 val length = c.contentLengthLong.takeIf { it >= 0 }
                 val total: Long?
                 val start: Long
-                val endpoint = releaseHash((c.url.host + ":" + c.url.port + c.url.path).toByteArray(UTF_8))
+                val endpoint = endpointKey(c)
                 when (status) {
-                    416 -> return@exchange false
+                    416 -> return@exchange BodyReceipt.RetryFull
                     206 -> {
-                        val range = contentRange.matchEntire(c.getHeaderField("Content-Range") ?: "")?.groupValues
+                        val range = releaseContentRange.matchEntire(c.getHeaderField("Content-Range").orEmpty())?.groupValues
                         val end = range?.get(2)?.toLongOrNull()
                         total = range?.get(3)?.toLongOrNull()
                         if (tag == null || receivedTag != tag || get("endpoint") != endpoint ||
                             range?.get(1)?.toLongOrNull() != offset || total == null || total !in (offset + 1)..MAX_RELEASE_ARCHIVE_BYTES ||
                             end != total - 1 || (length != null && length != total - offset) ||
-                            (get("total") != null && get("total")?.toLongOrNull() != total)) return@exchange false
+                            (get("total") != null && get("total")?.toLongOrNull() != total)) return@exchange BodyReceipt.RetryFull
                         start = offset
                     }
                     200 -> {
@@ -229,6 +293,13 @@ internal class ReleaseTransfer(private val release: Release, destination: Path, 
                 releaseCheck(c.getHeaderField("Content-Encoding")?.equals("identity", true) != false &&
                     (total == null || total in 1..MAX_RELEASE_ARCHIVE_BYTES)) { "Unsupported or oversized release response" }
                 control.checkpoint()
+                control.retainPartialProgress(receivedTag != null)
+                val advertisedRanges = c.getHeaderField("Accept-Ranges")?.trim()
+                if (allowParallel && start == 0L && receivedTag != null && total != null && total >= MIN_PARALLEL_RELEASE_BYTES &&
+                    (advertisedRanges == null || advertisedRanges.equals("bytes", true))) {
+                    // Close the header probe before opening the range workers; never download the whole body twice.
+                    return@exchange BodyReceipt.Parallel(RangeRepresentation(total, receivedTag, endpoint))
+                }
                 val meter = ReleaseMeter(control, release.name, "下载中", start, total, detail)
                 // Establish the response stream before touching a retained partial file.
                 c.inputStream.use { input ->
@@ -240,13 +311,13 @@ internal class ReleaseTransfer(private val release: Release, destination: Path, 
                         } else releaseCheck(out.size() == start) { "Partial file changed before resume" }
                         out.position(start)
                         set("sha256", expected); set("etag", receivedTag); set("endpoint", endpoint)
-                        set("total", total?.toString()); set("complete", null); index.save(w.state)
+                        set("total", total?.toString()); set("complete", null); set("ranges", null); index.save(w.state)
                         val pos = receiveBody(input, out, start, total, control, meter)
                         set("complete", "yes"); index.save(w.state)
                         meter.update(pos, finish = true)
                     }
                 }
-                true
+                BodyReceipt.Complete
             }
         }
     }

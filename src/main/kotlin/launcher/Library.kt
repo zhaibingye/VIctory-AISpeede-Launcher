@@ -9,6 +9,8 @@ import java.util.Properties
 internal const val ENGINE = "victory.exe"
 internal const val GAME = "game_scarlett_master.exe"
 internal const val ORIGINAL_AUTHOR = "烨染霜华"
+internal const val GUIDE_SEEN = "guideSeen"
+internal const val DOWNLOAD_PRIORITY = "downloadPriority"
 internal const val REPOSITORY = "https://github.com/zhaibingye/VIctory-AISpeede"
 internal val local: Path = Path.of(requireNotNull(System.getenv("LOCALAPPDATA")))
 internal val installDir: Path = System.getProperty("jpackage.app-path")?.let { Path.of(it).toAbsolutePath().parent }
@@ -56,7 +58,7 @@ internal class Library {
     /** Captured on the EDT when the user approves an update; never copies private task state. */
     fun portableSettings(): ByteArray {
         val props = Properties()
-        for (key in listOf("engine", "game", "destination") + options.map { it.key }) {
+        for (key in listOf("engine", "game", "destination", GUIDE_SEEN, DOWNLOAD_PRIORITY) + options.map { it.key }) {
             p.getProperty(key)?.let { props.setProperty(key, it) }
         }
         return StringWriter().also { props.store(it, "VIctoryLauncher") }.toString().toByteArray(Charsets.UTF_8)
@@ -110,7 +112,10 @@ internal enum class FrameGeneration(val key: String, val label: String, val back
 
 internal val fg = Option("fg", "插帧", *FrameGeneration.entries.map { it.key to it.label }.toTypedArray())
 internal val language = Option("language", "F1 菜单语言", inherited, "zh-CN" to "简体中文", "en" to "English")
-internal val options = listOf(console, bvh, sr, quality, fg, language)
+internal val mouseCapture = Option("mouseCapture", "鼠标操作（捕获）", inherited, "1" to "开启鼠标捕获", "0" to "关闭鼠标捕获")
+internal val options = listOf(console, bvh, sr, quality, fg, language, mouseCapture)
+internal val downloadPriorityOption = Option(DOWNLOAD_PRIORITY, "优先下载来源",
+    *DownloadPriority.entries.map { it.key to it.label }.toTypedArray())
 
 internal fun playArguments(game: Path, frame: FrameGeneration, selected: (Option) -> Choice): List<String> = buildList {
     addAll(listOf("play", game.toString()))
@@ -129,6 +134,7 @@ internal fun playArguments(game: Path, frame: FrameGeneration, selected: (Option
     else if (frame == FrameGeneration.LEGACY_OFF) addAll(listOf("--set", "VICTORY_MENU_FRAMEGEN=0"))
     explicit(bvh)?.let { addAll(listOf("--set", "VICTORY_BVH_BUILDER=$it")) }
     explicit(language)?.let { addAll(listOf("--set", "VICTORY_F1_LANGUAGE=$it")) }
+    explicit(mouseCapture)?.let { addAll(listOf("--set", "VICTORY_MOUSE_CAPTURE=$it")) }
 }
 
 internal fun configuredFolder(key: String, fallback: Path, engine: Path?): Path {

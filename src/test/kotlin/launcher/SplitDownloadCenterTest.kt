@@ -165,6 +165,9 @@ class SplitDownloadCenterTest {
             edt {
                 assertTrue("synthetic cleanup failure" in failures.single()); assertEquals(DownloadPhase.FAILED, center.rows.single().phase)
                 assertEquals(setOf(PURGE), center.rows.single().parts.getValue(GAME).actions)
+                assertFalse(center.rows.single().canResume)
+                center.resume(kind) // the generic resume button must not replay a failed purge
+                assertEquals(listOf(GAME to PURGE), job.commands)
                 center.pauseForExit(onFailure = { failures += it }, onReady = drained::countDown)
                 assertEquals(listOf(GAME to PURGE, GAME to PURGE), job.commands)
                 center.part(kind, ARCHIVE, PURGE) { fail("sealed") }

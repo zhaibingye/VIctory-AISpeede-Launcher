@@ -68,7 +68,8 @@ internal class TorrentParts {
             TorrentIntent.FAILED -> "下载失败，可单独重试"
         }
         return PartState(message, actions, running = mode == TorrentIntent.DOWNLOAD && error == null,
-            removed = mode.removed, pending = part in queued || error == null && (mode.cleaning || mode == TorrentIntent.PAUSING))
+            removed = mode.removed, pending = part in queued || error == null && (mode.cleaning || mode == TorrentIntent.PAUSING),
+            cleaning = mode.cleaning)
     }
     @Synchronized fun request(part: SeedPart, action: PartAction): Boolean {
         if (action !in state(part).actions) return false

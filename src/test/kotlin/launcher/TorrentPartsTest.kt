@@ -4,8 +4,11 @@ package launcher
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption.WRITE
 import kotlin.test.Test
 import kotlin.test.assertIs
 
@@ -214,6 +217,43 @@ class TorrentPartsTest {
         assertIs<PairDormant>(run(job))
         check(stage == 4 && opens == 1 && closes == 1)
         check(calls.count { it == "torrents/start" to sibling } == 1 && Files.size(file(sibling)) == 100L)
+    }
+
+    @Test fun stoppedRowDoesNotFreezeAPartialFileBeforeItsWriterCloses() = fixture {
+        val target = SeedPart.GAME; val sibling = SeedPart.ARCHIVE; val first = job()
+        var writer: FileChannel? = null
+        var stoppingPolls = 0
+        var flushed = false
+        var siblingStillDownloading = false
+        hook = {
+            if (writer == null && rows[target]?.state == "downloading") {
+                writer = FileChannel.open(file(target), WRITE)
+                check(first.requestPart(target, PartAction.PAUSE))
+            } else if (!flushed && rows[target]?.state == "stoppedDL") {
+                check(PartAction.RESUME !in first.partStates().getValue(target).actions) { "pause acknowledged before disk flush" }
+                siblingStillDownloading = rows[sibling]?.state == "downloading"
+                if (++stoppingPolls == 3) {
+                    checkNotNull(writer).use { it.write(ByteBuffer.wrap(ByteArray(36)), 12) }
+                    flushed = true; finish.add(sibling)
+                }
+            }
+        }
+        try {
+            assertIs<PairDormant>(run(first))
+            check(flushed && siblingStillDownloading && Files.size(file(target)) == 48L)
+        } finally { writer?.close() }
+
+        // Retry from the persisted workspace without deleting, re-adding, or restarting the sibling.
+        val next = job(); hook = {}
+        assertIs<PairDormant>(run(next))
+        check(next.requestPart(target, PartAction.RESUME))
+        hook = {
+            if (rows[target]?.state == "downloading" && PartAction.PAUSE in next.partStates().getValue(target).actions)
+                check(next.requestPart(target, PartAction.PAUSE))
+        }
+        assertIs<PairDormant>(run(next))
+        check(opens == 2 && calls.count { it == "torrents/add" to target } == 1)
+        check(calls.count { it == "torrents/start" to sibling } == 1)
     }
 
     @Test fun asynchronousDeleteDoesNotReclaimAChangedFileOrBlockCommands() = fixture {

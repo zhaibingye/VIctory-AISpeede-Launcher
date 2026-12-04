@@ -20,7 +20,7 @@ import kotlin.math.floor
     Panel("传输任务", Mark.DOWN, "${rows.size} 项") {
         if (app.lookup) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
-            Body("正在检查 GitHub 发布信息……")
+            Body("正在按来源顺序检查转译器版本……")
         }
         if (rows.isEmpty()) Body("暂无传输任务。可在下方导入已有文件，或选择要下载的内容。")
         for (row in rows) key(row.kind) { TransferCard(row, app) }
@@ -41,7 +41,6 @@ private val DownloadKind.service: String get() = when (this) {
     DownloadKind.ENGINE -> "GitHub Releases"
     DownloadKind.GAME -> "qBittorrent EE"
     DownloadKind.DLSS -> "转译器 · get-dlss"
-    DownloadKind.DRIVER -> "Windows Update"
     DownloadKind.LAUNCHER -> "启动器 · GitHub Releases"
 }
 
@@ -82,7 +81,8 @@ private val DownloadKind.service: String get() = when (this) {
                         })
                         if (row.canControlParts && !app.downloads.closing) Actions {
                             for (action in PartAction.entries) if (action in state.actions) {
-                                Action(action.label, { app.controlPart(part, action) })
+                                Action(if (state.cleaning && action == PartAction.PURGE) "重试清理（删除暂存数据）" else action.label,
+                                    { app.controlPart(part, action) })
                             }
                         }
                     }
@@ -112,7 +112,7 @@ private val DownloadKind.service: String get() = when (this) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Text("自动来源不可用？", color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
             Body("$instructions 请自行核对文件来源、版本和校验值。")
-            Action("手动下载（备用）", app::openManualDownload, enabled = !app.downloads.closing, symbol = Mark.LINK)
+            Action("夸克网盘手动下载", app::openManualDownload, enabled = !app.downloads.closing, symbol = Mark.LINK)
         }
     }
 }
@@ -161,8 +161,11 @@ private val DownloadKind.service: String get() = when (this) {
     if (row.split) {
         // A failed shared install (or a global exit pause) may need to re-enter run(). This never
         // changes either payload's mode. A normally dormant pair wakes only via its own part buttons.
-        if (row.canResume) Action(if (row.phase == DownloadPhase.FAILED) "重试任务" else "继续安装任务",
-            { app.resumeDownload(kind) }, enabled = !app.downloads.closing)
+        if (row.canResume) Action(when {
+            row.parts.values.any { it.cleaning } -> "继续先前确认的清理"
+            row.phase == DownloadPhase.FAILED -> "重试任务"
+            else -> "继续安装任务"
+        }, { app.resumeDownload(kind) }, enabled = !app.downloads.closing)
         return
     }
     val keep = row.canCancel(purge = false)

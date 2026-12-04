@@ -135,7 +135,7 @@ class LauncherUpdateTest {
         val offer = assertIs<LauncherUpdateStatus.Available>(status)
         assertTrue(offer.candidate.proxyChecksum)
         assertEquals(digest, offer.candidate.digest)
-        assertEquals(listOf("api.github.com" to "latest", "gh-proxy.com" to "latest",
+        assertEquals(listOf("api.github.com" to "latest", "gh-proxy.com" to "latest", "api.github.com" to "v$latest",
             "github.com" to "SHA256SUMS.txt", "github.com" to "SHA256SUMS", "gh-proxy.com" to "SHA256SUMS.txt"), attempts)
         val downloads = mutableListOf<String>()
         val job = LauncherUpdateImage(offer.candidate, settings).transfer(parent, state) { uri ->
@@ -166,6 +166,7 @@ class LauncherUpdateTest {
                 when {
                     uri.host == "api.github.com" -> Reply(uri, 200, meta(latest, null, sumsDigest = releaseHash(sum)))
                     uri.host == "github.com" -> Reply(uri, 503, byteArrayOf())
+                    uri.path.endsWith("/latest") -> Reply(uri, 200, meta(latest, proxy))
                     uri.path.endsWith("/SHA256SUMS.txt") -> Reply(uri, 200, if (tamper) sum + 0.toByte() else sum)
                     else -> error("Unexpected request: $uri")
                 }
@@ -191,7 +192,24 @@ class LauncherUpdateTest {
         assertEquals(listOf("file"), disk.calls)
     }
 
-    @Test fun launcherDownloadUsesNetdiskAfterBothGitHubSourcesOnce() {
+    @Test fun preferredMirrorMetadataDoesNotOverrideAnOfficialDigest() {
+        val digest = releaseHash(image())
+        val hits = mutableListOf<String>()
+        val offer = LauncherUpdates.check(parent, current, priority = DownloadPriority.MIRROR) { uri ->
+            hits += uri.host + ":" + uri.path.substringAfterLast('/')
+            when (uri.host) {
+                "gh-proxy.com" -> Reply(uri, 200, meta(latest, "0".repeat(64)))
+                "api.github.com" -> Reply(uri, 200, meta(latest, digest))
+                else -> error("Unexpected checksum request")
+            }
+        }
+        assertIs<LauncherUpdateStatus.Available>(offer)
+        assertEquals(digest, offer.candidate.digest)
+        assertFalse(offer.candidate.proxyChecksum)
+        assertEquals(listOf("gh-proxy.com:latest", "api.github.com:v$latest"), hits)
+    }
+
+    @Test fun launcherDownloadUsesNetdiskInsideTheFirstCycle() {
         val bytes = image()
         val asset = "VIctoryLauncher-v$latest-windows-x64.zip"
         val disk = FakeCloud(mapOf(CloudPackage.LAUNCHER to listOf(listOf(FakeCloud.Entry(asset)))), bytes)
@@ -219,13 +237,30 @@ class LauncherUpdateTest {
         assertEquals(listOf("github.com", "gh-proxy.com"), attempts)
     }
 
-    @Test fun bothSourcesFailOnceAndPublishNothing() {
+    @Test fun launcherRetriesFromThePreferredSourceAfterNetdiskFails() {
+        val bytes = image()
+        val asset = "VIctoryLauncher-v$latest-windows-x64.zip"
+        val disk = FakeCloud(mapOf(CloudPackage.LAUNCHER to listOf(listOf(FakeCloud.Entry(asset)))), bytes).apply { truncated = true }
+        val attempts = mutableListOf<String>()
+        disk.onRequest = { if (it == "file") attempts += "yp.shapi.vip" }
+        val offer = assertIs<LauncherUpdateStatus.Available>(discover(meta(latest, releaseHash(bytes))))
+        val job = LauncherUpdateImage(offer.candidate, settings).transfer(parent, state, cloud = disk.source, priority = DownloadPriority.MIRROR) { uri ->
+            attempts += uri.host
+            Reply(uri, if (attempts.size == 4) 200 else 503, bytes)
+        }
+        val control = noMeter
+        assertTrue(Files.isRegularFile(job.run(control) {}))
+        assertTrue(control.keepsPartialProgress)
+        assertEquals(listOf("gh-proxy.com", "github.com", "yp.shapi.vip", "gh-proxy.com"), attempts)
+    }
+
+    @Test fun bothGitHubRoutesFailInBothCyclesAndPublishNothing() {
         val attempts = mutableListOf<String>()
         val job = transfer(image()) { uri -> attempts += uri.host; Reply(uri, if (uri.host == "github.com") 503 else 200, byteArrayOf(42)) }
         val control = noMeter
         val e = assertFailsWith<ReleaseSourcesExhausted> { job.run(control) {} }
-        assertEquals(listOf("github.com", "gh-proxy.com"), attempts)
-        assertContains(e.message.orEmpty(), "各尝试一次")
+        assertEquals(List(2) { listOf("github.com", "gh-proxy.com") }.flatten(), attempts)
+        assertContains(e.message.orEmpty(), "已尝试 2 轮")
         assertContains(e.message.orEmpty(), "503")
         assertContains(e.message.orEmpty(), "SHA-256")
         assertFalse(control.committed)

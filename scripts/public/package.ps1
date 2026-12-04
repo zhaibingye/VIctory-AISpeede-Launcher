@@ -60,7 +60,7 @@ function Require-SameList([string[]]$Expected, [string[]]$Actual, $label) {
     if ($diff) { throw "Unexpected $label inventory: $($diff | Out-String)" }
 }
 $jdkModules = 'java.desktop,java.compiler,java.instrument,java.sql,java.net.http,jdk.crypto.ec,jdk.unsupported,jdk.charsets,jdk.localedata,jdk.accessibility'
-$resources = @('launcher-version.txt','ee-ci-runtime.sha256','tracker.txt','donate/wx.png','donate/zfb.jpg','graphics/repair-display.ps1','icons/launcher.svg')
+$resources = @('launcher-version.txt','ee-ci-runtime.sha256','tracker.txt','donate/wx.png','donate/zfb.jpg','icons/launcher.svg')
 $helpers = @('gpu-probe.exe','launch-game.exe','private-qbit.dll')
 $notices = @('Apache-2.0.txt','JVM-SOURCES.tsv','kotlin-boost_LICENSE.txt','kotlin-COPYRIGHT.txt','kotlin-guava_license.txt','kotlin-gwt_license.txt','kotlin-threetenbp_license.txt','kotlinx-atomicfu-NOTICE.txt','kotlinx-coroutines-NOTICE.txt','kotlinx-serialization-NOTICE.txt','qBittorrent-AUTHORS.txt','qBittorrent-COPYING.GPLv2.txt','qBittorrent-COPYING.GPLv3.txt','qBittorrent-COPYING.txt','README.txt','skia-LICENSE.txt','skiko-NOTICE.txt','SOURCES.md') + @(
     'd3d12allocator-LICENSE.txt','expat-COPYING.txt','harfbuzz-COPYING.txt','icu-LICENSE.txt','libjpeg-turbo-LICENSE.md','libjpeg-turbo-README.ijg','libpng-LICENSE.txt','libwebp-COPYING.txt','libwebp-PATENTS.txt','README.txt','skia-expat-adapter-LICENSE.txt','skia-harfbuzz-adapter-LICENSE.txt','skia-wuffs-adapter-LICENSE.txt','zlib-LICENSE.txt' | ForEach-Object { "skia/$_" }

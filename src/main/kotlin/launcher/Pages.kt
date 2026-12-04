@@ -44,40 +44,117 @@ import java.nio.file.Path
     val inUse by remember(this,kind) { derivedStateOf { occupied(kind) } }
     return inUse
 }
-@Composable internal fun LaunchPage(app:LauncherState) {
-    val ready=executable(app.engine,ENGINE) && executable(app.game,GAME)
-    val driverBusy=app.downloads.slotInUse(DownloadKind.DRIVER)
-    val dlssBusy=app.downloads.slotInUse(DownloadKind.DLSS)
-    Hero("01   /   LAUNCH", "启动台", "选择运行档位和图形选项，然后启动 VIctory。")
-    Panel("启动前检查",Mark.PLAY,if(ready) "文件已就绪" else "需要配置") {
-        Tiles(listOf(true,false)) { engine -> if(engine) FileTile("转译器",ENGINE,app.engine) else FileTile("游戏入口",GAME,app.game) }
+@Composable internal fun LaunchPage(app: LauncherState) {
+    val ready = executable(app.engine, ENGINE) && executable(app.game, GAME)
+    val guide = app.guideStep
+    Hero("01   /   LAUNCH", "启动台", "选择启动方式、准备游戏文件，按需调整图形与操作。")
+    Panel("启动方式", Mark.PLAY) {
         Actions {
-            Action(if(ready) "启动游戏" else "准备游戏文件",if(ready) app::launch else ({ app.page=Section.DOWNLOADS }),!ready || (app.busy==null && !driverBusy && !dlssBusy),primary=true,symbol=if(ready) Mark.PLAY else Mark.DOWN)
-            if(ready) Action("管理文件",{ app.page=Section.DOWNLOADS })
+            Action("启动游戏", app::launch, app.canLaunch, primary = true, symbol = Mark.PLAY)
+            Action("预编译后启动", app::launchWithPrecompile, app.canLaunch, symbol = Mark.CHIP)
+            if (app.canCancelPrecompile) Action("取消预编译", app::cancelPrecompile)
+            else if (guide == null) Action("新手教程", app::showGuide, symbol = Mark.INFO)
+        }
+        Body("普通启动不预编译。「预编译后启动」会先扫描游戏目录并填充转译器的着色器缓存，可能耗时较久。")
+        (app.preparingMessage ?: app.busy)?.let { message ->
+            Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp), color = Mist) {
+                Body(message, Modifier.padding(11.dp))
+            }
         }
     }
-    GameControls()
-    Panel("启动参数",Mark.SLIDERS) {
-        Body("「跟随转译器」不会传入对应参数，由转译器读取 F1 设置和本版本默认值。插帧与超分独立。")
-        Tiles(options,480.dp) { opt -> OptionMenu(opt,app.selected(opt),app.availableChoices(opt)) { app.setOption(opt,it) } }
-        Surface(shape=RoundedCornerShape(10.dp),color=Mist) { Body(app.graphicsHint,Modifier.fillMaxWidth().padding(11.dp)) }
-    }
-    val r=app.gpu
-    Panel("设备与组件",Mark.CHIP) {
-        var details by remember { mutableStateOf(false) }
-        val device=r?.gpu
-        Body(if (r==null) "正在检测默认 D3D12 设备……" else if(device==null) r.summary else "${device.name}   ·   Shader Model ${device.smText}")
-        if(r?.needsRepair==true) Body("当前设备报告低于 Shader Model 6.6。可检查是否有匹配的官方驱动。")
-        if(details && device!=null) SelectionContainer { Body(r.summary) }
+    Panel("游戏文件与系统检查", Mark.FOLDER, if (ready) "文件已就绪" else "需准备文件") {
+        Tiles(listOf(true, false)) { engine ->
+            val choose: (() -> Unit)? = if (app.busy == null) ({ app.choose(engine) }) else null
+            if (engine) FileTile("转译器", ENGINE, app.engine, choose)
+            else FileTile("游戏入口", GAME, app.game, choose)
+        }
+        if (guide != GuideStep.SYSTEM) SystemD3D12Result(app.systemD3D12)
         Actions {
-            if(device!=null) Action(if(details) "收起详情" else "检测详情",{details=!details})
-            Action("重新检测",app::probe,!driverBusy); Action("检查并修复",app::repair,!driverBusy && r?.needsRepair==true)
-            Action("安装 DLSS 组件",app::getDlss,!dlssBusy)
+            Action("打开下载中心", app::showDownloadCenter, symbol = Mark.DOWN)
+            if (guide != GuideStep.SYSTEM) Action("检查系统运行库", app::checkSystemD3D12, app.canProbe)
+        }
+    }
+    if (guide != null) Tutorial(app, guide)
+    Panel("画面与性能", Mark.SLIDERS) {
+        Body("主机模式、BVH、超分与插帧可分别调整。「跟随转译器」不覆盖 F1 设置。")
+        Tiles(listOf(console, bvh, sr, quality, fg), 480.dp) { opt ->
+            OptionMenu(opt, app.selected(opt), app.availableChoices(opt)) { app.setOption(opt, it) }
+        }
+        Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp), color = Mist) {
+            Body(app.graphicsHint, Modifier.padding(11.dp))
+        }
+    }
+    DeviceComponents(app)
+    Panel("操控与界面", Mark.SLIDERS) {
+        Tiles(listOf(mouseCapture, language), 480.dp) { opt ->
+            OptionMenu(opt, app.selected(opt), app.availableChoices(opt)) { app.setOption(opt, it) }
+        }
+        if (guide != GuideStep.CONTROLS) {
+            HorizontalDivider(color = Line)
+            Eyebrow("游戏按键")
+            GameControls(app.selected(mouseCapture).value == "1")
         }
     }
 }
-// VIctory v0.1.31-beta README: keyboard emulates the Xbox pad; context-specific game
-// actions still follow the on-screen prompts, not a launcher-defined remapping.
+
+@Composable private fun DeviceComponents(app: LauncherState) {
+    val dlssBusy = app.downloads.slotInUse(DownloadKind.DLSS)
+    val report = app.gpu
+    Panel("显卡与可选组件", Mark.CHIP) {
+        var details by remember { mutableStateOf(false) }
+        val device = report?.gpu
+        Body(when {
+            report == null -> "正在检测显卡和可选图形功能……"
+            device == null -> report.summary
+            else -> device.name
+        })
+        if (details && device != null) SelectionContainer { Body(report.summary) }
+        Actions {
+            if (device != null) Action(if (details) "收起详情" else "检测详情", { details = !details })
+            Action("重新检测显卡", app::probe, app.canProbe)
+            Action("安装 DLSS 组件", app::getDlss, !dlssBusy && app.canProbe)
+        }
+    }
+}
+
+@Composable private fun SystemD3D12Result(report: SystemD3D12) {
+    val issue = report.issue
+    if (issue != null) SelectionContainer { Body(issue, color = MaterialTheme.colorScheme.error) }
+    else Pill("系统运行库 D3D12Core.dll 已找到", true)
+}
+
+@Composable private fun Tutorial(app: LauncherState, step: GuideStep) {
+    val title = when (step) {
+        GuideStep.SYSTEM -> "检查系统运行库"
+        GuideStep.FILES -> "下载或导入文件"
+        GuideStep.CONTROLS -> "熟悉操作键位"
+    }
+    Panel("新手教程 · $title", Mark.INFO, "${step.ordinal + 1} / ${GuideStep.entries.size}") {
+        Action("跳过教程", app::finishGuide)
+        when (step) {
+            GuideStep.SYSTEM -> {
+                Body("先检查 Windows 系统目录里是否存在 D3D12Core.dll。启动器不会自动升级 Windows，也不会通过显卡 Shader Model 数值决定是否开始下载。")
+                SystemD3D12Result(app.systemD3D12)
+                Action("检查系统运行库", app::checkSystemD3D12, symbol=Mark.CHIP)
+            }
+            GuideStep.FILES -> {
+                Body("已有文件不用重下。转译器先完整解压，保留配套目录；游戏入口须和本体数据放在一起。下方可选择 EXE，也可选择其所在目录。")
+                Body("可用上方「游戏文件与系统检查」直接导入。缺少文件时，启动前会提示下载；也可到下载中心手动下载。")
+            }
+            GuideStep.CONTROLS -> {
+                GameControls(app.selected(mouseCapture).value == "1", full = true)
+                Body("完成教程后，从上方选择启动方式；鼠标和菜单语言在「操控与界面」设置。")
+            }
+        }
+        Actions {
+            if (step != GuideStep.SYSTEM) Action("上一步", app::previousGuideStep)
+            if (step == GuideStep.CONTROLS) Action("完成教程", app::finishGuide, primary=true)
+            else Action("下一步", app::nextGuideStep, primary=true)
+        }
+    }
+}
+
+// v0.1.31/.32 emulate the Xbox pad with the same keys even when the mouse is captured.
 private val gameKeys = listOf(
     "W / A / S / D" to "左摇杆 · 前 / 左 / 后 / 右移动",
     "I / J / K / L" to "右摇杆 · 上 / 左 / 下 / 右转视角",
@@ -90,24 +167,33 @@ private val gameKeys = listOf(
     "Esc / Tab" to "菜单键（Menu）/ 视图键（View）"
 )
 
-@Composable private fun GameControls() {
-    var expanded by remember { mutableStateOf(false) }
-    Panel("游戏按键", Mark.PLAY, "键盘 ↔ Xbox 手柄") {
-        Body("让游戏窗口保持在前台。账户提示要求按手柄 A 时，键盘按 Enter 即可确认。")
-        Tiles(if (expanded) gameKeys else gameKeys.take(3), 540.dp) { (keys, action) ->
-            Column(Modifier.fillMaxWidth().background(Mist, RoundedCornerShape(10.dp)).padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(keys, color = Accent, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                Body(action, color = Ink)
-            }
-        }
-        Body("在游戏中：F1 打开转译器设置，F3 切换性能面板。")
-        if (expanded) {
-            Body("F1 菜单：↑ / ↓ 选择，← / → 修改，Enter 执行，F1 或 Esc 关闭。")
-            Body("鼠标捕获默认关闭。可在 F1 中开启「捕获鼠标」，保存并重启游戏。Alt+Tab 可释放光标；鼠标不会模拟右摇杆，游戏不响应鼠标时请用 I / J / K / L。")
-        }
-        Action(if (expanded) "收起完整键位" else "查看完整键位", { expanded = !expanded }, symbol = Mark.CHEVRON)
+@Composable private fun GameControls(captureSelected: Boolean, full: Boolean = false) {
+    var expanded by remember { mutableStateOf(full) }
+    var captured by remember(captureSelected) { mutableStateOf(captureSelected) }
+    var bindings = if (expanded) gameKeys else gameKeys.take(3)
+    if (captured) bindings = listOf(
+        "鼠标移动 / 按键" to "由游戏处理（需游戏支持），不模拟手柄右摇杆",
+        "Alt + Tab" to "切换窗口并释放鼠标"
+    ) + bindings
+    Body("让游戏窗口保持在前台。账户提示要求按手柄 A 时，键盘按 Enter。")
+    Actions {
+        Action("键盘", { captured = false }, primary = !captured)
+        Action("鼠标捕获开启后", { captured = true }, primary = captured)
     }
+    Tiles(bindings, 540.dp) { (keys, action) ->
+        Column(Modifier.fillMaxWidth().background(Mist, RoundedCornerShape(10.dp)).padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(keys, color = Accent, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+            Body(action, color = Ink)
+        }
+    }
+    Body("在游戏中：F1 打开转译器设置，F3 切换性能面板。")
+    if (captured) Body("游戏窗口在前台时光标隐藏并锁定。游戏不响应鼠标时，仍用 I / J / K / L 转动视角，其他键位不变。")
+    if (expanded) {
+        Body("F1 菜单：↑ / ↓ 选择，← / → 修改，Enter 执行，F1 或 Esc 关闭。")
+        Body("可在「操控与界面」选择鼠标捕获，也可在转译器 F1 菜单里设置、保存并重启。")
+    }
+    if (!full) Action(if (expanded) "收起完整键位" else "查看完整键位", { expanded = !expanded }, symbol = Mark.CHEVRON)
 }
 
 @Composable private fun OptionMenu(opt:Option,selected:Choice,choices:List<Choice>,select:(Choice)->Unit) {
@@ -141,6 +227,12 @@ private val gameKeys = listOf(
         }
         if(engineBusy || gameBusy) Body("安装仍会在原目录继续；现在重新选择的文件不会被安装结果替换。")
         ArchiveLocation(app, gameBusy)
+    }
+    Panel("启动器与转译器下载来源", Mark.DOWN) {
+        val priority = app.downloadPriority
+        OptionMenu(downloadPriorityOption, Choice(priority.key, priority.label), downloadPriorityOption.choices, app::setDownloadPriority)
+        Body("当前顺序：${priority.describe()}。自动模式下，北京时间用 gh-proxy 优先，其他时区用 GitHub 官方优先。")
+        Body("每轮用尽来源后只再试一轮；支持分段的 ZIP 默认用 8 线程。修改仅对之后的检查和新任务生效。")
     }
     Panel("下载位置",Mark.FOLDER) {
         SelectionContainer { Body(app.destination.toString(),color=Ink) }
@@ -202,6 +294,7 @@ private data class Place(val name:String,val description:String,val icon:Mark,va
     fun external(action:()->Unit) { try { action() } catch(e:Exception) { app.dialogs.message(e.message ?: e.toString()) } }
     fun link(url:String)=external { Desktop.getDesktop().browse(URI(url)) }
     Hero("04   /   PROJECT", "关于 VIctory", "为 VIctory-AISpeede 打造的 Windows 桌面启动器。")
+    Action("重看新手教程", app::showGuide, symbol=Mark.INFO)
     Panel("启动器更新", Mark.DOWN, "当前 v${LauncherUpdates.current}") {
         val task = app.downloads.rows.firstOrNull { it.kind == DownloadKind.LAUNCHER }
         val update = app.launcherUpdate

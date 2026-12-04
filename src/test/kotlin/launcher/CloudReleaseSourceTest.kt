@@ -24,11 +24,14 @@ internal class FakeCloud(private val entries: Map<CloudPackage, List<List<Entry>
     var offsite = false
     var truncated = false
     var onListRead: (() -> Unit)? = null
+    var onRequest: (String) -> Unit = {}
     private var downloadName: String? = null
 
     val source = CloudReleaseSource { uri ->
         check(uri.host == "yp.shapi.vip") { "Untrusted host reached transport: ${uri.host}" }
-        calls += uri.path.substringAfterLast('/').takeUnless { it.endsWith(".zip") } ?: "download"
+        val request = uri.path.substringAfterLast('/').takeUnless { it.endsWith(".zip") } ?: "download"
+        calls += request
+        onRequest(request)
         object : HttpsURLConnection(uri.toURL()) {
             private val post = ByteArrayOutputStream()
             private val body by lazy {
@@ -124,11 +127,11 @@ class CloudReleaseSourceTest {
         val offer = LauncherUpdates.check(root, LauncherVersion(1, 9, 99), disk.source) { uri -> hits += uri.host; unavailable(uri) }
         assertEquals(listOf("api.github.com", "gh-proxy.com"), hits)
         assertTrue(assertIs<LauncherUpdateStatus.Available>(offer).candidate.fromCloud)
-        assertIs<LauncherUpdateStatus.NoUpdate>(LauncherUpdates.check(root, LauncherVersion(1, 11, 0), disk.source, ::unavailable)).let {
+        assertIs<LauncherUpdateStatus.NoUpdate>(LauncherUpdates.check(root, LauncherVersion(1, 11, 0), disk.source, open = ::unavailable)).let {
             assertTrue(it.fromCloud)
             assertEquals(LauncherVersion(1, 10, 0), it.latest)
         }
-        val release = Releases.latest({}, cloudEngine().source, ::unavailable)
+        val release = Releases.latest({}, cloudEngine().source, open = ::unavailable)
         assertTrue(release.fromCloud)
         assertEquals("v0.1.31-beta", release.tag)
     }
@@ -153,9 +156,41 @@ class CloudReleaseSourceTest {
         }
         val exe = job.run(noMeter, messages::add)
         assertEquals("test translator", Files.readString(exe))
-        assertEquals(List(6) { if (it % 2 == 0) "github.com" else "gh-proxy.com" }, hosts)
+        assertEquals(listOf("github.com", "gh-proxy.com"), hosts)
         assertEquals(listOf("file", "url", "download"), disk.calls)
         assertTrue(messages.any { "不查 SHA-256" in it })
+    }
+
+    @Test fun bothPriorityOrdersRetryTheEntireCycleIncludingNetdiskBeforeOfferingQuark() {
+        val bytes = engineZip()
+        for (priority in listOf(DownloadPriority.GITHUB, DownloadPriority.MIRROR)) {
+            val disk = cloudEngine(bytes).apply { truncated = true }
+            val release = Release("v0.1.31-beta", true, engineName)
+            val order = mutableListOf<String>()
+            disk.onRequest = { if (it == "file") order += "yp.shapi.vip" }
+            val job = ReleaseTransfer(release, root.resolve("dest"), root.resolve("state"), cloud = disk.source, priority = priority) {
+                order += it.host; unavailable(it)
+            }
+            val control = noMeter
+            assertFailsWith<ReleaseSourcesExhausted> { job.run(control) {} }
+            val cycle = if (priority == DownloadPriority.GITHUB) listOf("github.com", "gh-proxy.com", "yp.shapi.vip")
+                else listOf("gh-proxy.com", "github.com", "yp.shapi.vip")
+            assertEquals(cycle + cycle, order)
+            assertFalse(control.committed)
+            job.cancel(true) {}
+        }
+        assertEquals("https://pan.quark.cn/s/792d4495a8e0", MANUAL_DOWNLOAD_URL)
+    }
+
+    @Test fun discoveryIncludesTheUnchangedNetdiskInEachCycle() {
+        val emptyShare = FakeCloud(mapOf(CloudPackage.TRANSLATOR to listOf(emptyList())))
+        val order = mutableListOf<String>()
+        emptyShare.onRequest = { order += "yp.shapi.vip" }
+        assertFailsWith<ReleaseSourcesExhausted> {
+            Releases.latest({}, emptyShare.source, DownloadPriority.MIRROR) { order += it.host; unavailable(it) }
+        }
+        val cycle = listOf("gh-proxy.com", "api.github.com", "yp.shapi.vip")
+        assertEquals(cycle + cycle, order)
     }
 
     @Test fun confirmedVersionCannotSwitchToDifferentCloudFile() {
@@ -164,7 +199,7 @@ class CloudReleaseSourceTest {
         val job = ReleaseTransfer(release, root.resolve("dest"), root.resolve("state"), cloud = disk.source, open = ::unavailable)
         val e = assertFailsWith<ReleaseSourcesExhausted> { job.run(noMeter) {} }
         assertContains(e.message.orEmpty(), "不会自动改用其他版本")
-        assertEquals(listOf("file"), disk.calls)
+        assertEquals(listOf("file", "file"), disk.calls)
     }
 
     @Test fun unpinnedCloudTransferRejectsOffsiteAndShortBody() {

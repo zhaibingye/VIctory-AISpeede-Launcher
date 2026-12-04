@@ -57,6 +57,7 @@ internal class TorrentPartsSession(private val q: TorrentSession, private val o:
         var adding = 0L
         var action = ""
         var deadline = 0L
+        var diskDeadline = 0L
         var recheck: Recheck? = null
     }
     private class Recheck(val requestedAt: Long, var leftError: Boolean = false)
@@ -80,10 +81,21 @@ internal class TorrentPartsSession(private val q: TorrentSession, private val o:
     private fun metadata(item: TorrentPartItem, f: Frame, row: JsonObject) {
         if (row["has_metadata"].asBoolean && f.metadata == null) f.metadata = files(item, false)
     }
-    private fun quiesce(item: TorrentPartItem, f: Frame) {
-        if (f.writer) {
-            try { o.quiesce(o.work.resolve(item.folder)) }
-            finally { f.writer = false; f.metadata = null; f.verified = null }
+    private fun quiesce(item: TorrentPartItem, f: Frame): Boolean {
+        if (!f.writer) return true
+        var waiting = false
+        try { o.quiesce(o.work.resolve(item.folder)); return true }
+        catch (e: TorrentWritePending) {
+            waiting = true
+            val now = System.nanoTime()
+            if (f.diskDeadline == 0L) {
+                f.diskDeadline = now + timeout
+                log("${item.label}：等待下载器完成写盘。")
+            }
+            if (now >= f.diskDeadline) throw e // finally closes the private client before the last freeze
+            return false
+        } finally {
+            if (!waiting) { f.writer = false; f.metadata = null; f.verified = null; f.diskDeadline = 0L }
         }
     }
     private fun admit(item: TorrentPartItem, f: Frame) {
@@ -120,18 +132,19 @@ internal class TorrentPartsSession(private val q: TorrentSession, private val o:
                         metadata(item, f, row)
                         // Bind files at the stop acknowledgement, not after an asynchronous
                         // delete. A replacement during that gap is not a native write.
-                        try { quiesce(item, f) } catch (e: Exception) { f.stopProblem = e }
+                        if (!quiesceForRemoval(item, f)) return false
                     }
                     command(item, f, "delete"); return false
                 }
                 // A foreign/replaced leaf must not prevent cleanup of independently owned leaves.
                 // freezeEngine saves all successful observations even when another entry failed.
-                try { quiesce(item, f) } catch (e: Exception) { f.stopProblem = e }
+                if (!quiesceForRemoval(item, f)) return false
                 item.remove(o, mode == TorrentIntent.PURGING)
                 f.stopProblem?.let { f.stopProblem = null; throw it }
                 frames[item] = Frame()
                 parts.acknowledge(part, mode, if (mode == TorrentIntent.PURGING) TorrentIntent.PURGED else TorrentIntent.KEPT)
             } catch (e: java.util.concurrent.CancellationException) { throw e }
+            catch (e: TorrentWritePending) { throw e }
             catch (e: Exception) { f.action = ""; parts.error(part, mode, "清理未完成：${e.message}"); log("${item.label}：${e.message}") }
             return row == null
         }
@@ -144,12 +157,14 @@ internal class TorrentPartsSession(private val q: TorrentSession, private val o:
                 return false
             }
             if (row != null && f.writer) metadata(item, f, row)
-            quiesce(item, f); f.verified = null; f.action = ""; f.recheck = null
+            if (!quiesce(item, f)) return false
+            f.verified = null; f.action = ""; f.recheck = null
             if (mode == TorrentIntent.PAUSING) parts.acknowledge(part, mode, TorrentIntent.PAUSED)
             return true
         }
         if (row == null && f.seen) {
-            quiesce(item, f); frames[item] = Frame(); failed(item, mode, "原生下载任务已消失"); return false
+            if (!quiesce(item, f)) return false
+            frames[item] = Frame(); failed(item, mode, "原生下载任务已消失"); return false
         }
         if (mode == TorrentIntent.READY) {
             // Read-only witness. Reopening to ADD the other hash must never grant write
@@ -204,8 +219,9 @@ internal class TorrentPartsSession(private val q: TorrentSession, private val o:
         if (status == "stoppedUP") {
             require(complete && row["pieces_num"].asLong > 0 && row["pieces_have"].asLong == row["pieces_num"].asLong) { "Not all ${item.name} pieces are verified" }
             if (f.verified == null) {
-                val verified = files(item, true).also { require(it == f.metadata) { "Torrent file layout changed" } }
-                quiesce(item, f); f.verified = verified
+                val expected = f.metadata
+                if (!quiesce(item, f)) return false
+                f.verified = files(item, true).also { require(it == expected) { "Torrent file layout changed" } }
             }
             f.action = ""; parts.acknowledge(part, mode, TorrentIntent.READY)
         } else {
@@ -217,6 +233,10 @@ internal class TorrentPartsSession(private val q: TorrentSession, private val o:
         }
         return true
     }
+
+    private fun quiesceForRemoval(item: TorrentPartItem, f: Frame): Boolean = try { quiesce(item, f) }
+    catch (e: TorrentWritePending) { throw e }
+    catch (e: Exception) { f.stopProblem = e; true } // still clean independently owned leaves
 
     fun receive(): Map<TorrentPartItem, List<TorrentEntry>> {
         while (true) {

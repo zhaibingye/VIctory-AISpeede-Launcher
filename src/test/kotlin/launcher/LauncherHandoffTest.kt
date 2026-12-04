@@ -9,7 +9,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.*
 
-/** Synthetic EDT/worker scheduling only. No paths are opened and no helpers, WUA, network or native DLLs run. */
+/** Synthetic EDT/worker scheduling only. No paths are opened and no helpers, network or native DLLs run. */
 class LauncherHandoffTest {
     private fun <T> edt(f: () -> T): T = FutureTask(f).also(EventQueue::invokeAndWait).get()
     private fun CountDownLatch.waitFor() = assertTrue(await(5, TimeUnit.SECONDS), "timed out waiting for worker")
@@ -209,7 +209,7 @@ class LauncherHandoffTest {
     @Test fun pendingPurgeAndExternalJobBothDrainAndFailureReopensForExactRetry() {
         val center = edt { DownloadCenter({}) }
         val entered = CountDownLatch(1); val cleaning = CountDownLatch(1); val releaseCleanup = CountDownLatch(1)
-        val driver = CountDownLatch(1); val verified = CountDownLatch(1); val drainFailed = CountDownLatch(1)
+        val external = CountDownLatch(1); val verified = CountDownLatch(1); val drainFailed = CountDownLatch(1)
         val attempts = AtomicInteger(); val errors = mutableListOf<String>()
         val job = object : ManagedTransfer {
             override fun run(control: TransferControl, log: (String) -> Unit): Path {
@@ -225,7 +225,7 @@ class LauncherHandoffTest {
         try {
             edt {
                 assertTrue(center.start(DownloadKind.ENGINE, "zip", "test", job) { error("should not install") })
-                assertTrue(center.external(DownloadKind.DRIVER, "driver", "test", { driver.waitFor() }, {}))
+                assertTrue(center.external(DownloadKind.DLSS, "DLSS", "test", { external.waitFor() }, {}))
             }
             entered.waitFor(); edt { center.cancel(DownloadKind.ENGINE, true) }; cleaning.waitFor()
             edt {
@@ -238,7 +238,7 @@ class LauncherHandoffTest {
                 check(System.nanoTime() < end); Thread.sleep(2)
             }
             assertEquals(1L, verified.count, "still waiting for external transaction")
-            driver.countDown(); drainFailed.waitFor(); verified.waitFor()
+            external.countDown(); drainFailed.waitFor(); verified.waitFor()
             edt {
                 assertTrue("simulated cleanup failure" in errors.single())
                 val row = center.rows.first(); assertFalse(row.canResume); assertTrue(row.canCancel(true)); assertFalse(row.canCancel(false))
@@ -247,6 +247,6 @@ class LauncherHandoffTest {
             val exited = CountDownLatch(1)
             edt { gate.seal { if (it == null) exited.countDown() } }; exited.waitFor()
             assertEquals(2, attempts.get()); assertTrue(edt { center.rows.none { it.kind == DownloadKind.ENGINE } })
-        } finally { releaseCleanup.countDown(); driver.countDown(); edt { center.dispose() } }
+        } finally { releaseCleanup.countDown(); external.countDown(); edt { center.dispose() } }
     }
 }

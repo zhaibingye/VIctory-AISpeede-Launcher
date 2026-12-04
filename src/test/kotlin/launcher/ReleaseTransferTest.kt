@@ -243,11 +243,39 @@ class ReleaseTransferTest {
                 Reply(uri, if (uri.host == "github.com") 503 else 200, ByteArrayInputStream(alternative), emptyMap())
             })
         }
-        check(attempts == List(6) { if (it % 2 == 0) "github.com" else "gh-proxy.com" })
+        check(attempts == List(4) { if (it % 2 == 0) "github.com" else "gh-proxy.com" })
         check("Invalid SHA-256" in e.message.orEmpty())
     }
 
-    @Test fun verifyEvenOnMirrorAndStopAfterThreeRounds() = fixture { dest, home ->
+    @Test fun aPinLearnedInTheFirstCycleStillBindsTheSecond() = fixture { dest, home ->
+        val release = Release("future", true, "fixture-win64.zip")
+        val expectedManifest = releaseHash("official manifest".toByteArray())
+        val fake = "${releaseHash(archive)}  ${release.name}\n".toByteArray()
+        var metadataReads = 0
+        var mirrorReads = 0
+        val job = ReleaseTransfer(release, dest, home, priority = DownloadPriority.MIRROR) { uri ->
+            when (uri.host) {
+                "api.github.com" -> {
+                    check(++metadataReads == 1) { "An official pin should survive retrying the source cycle" }
+                    val meta = """{"draft":false,"prerelease":true,"tag_name":"future","published_at":"2026-11-01T00:00:00Z",
+                        "assets":[{"name":"fixture-win64.zip","state":"uploaded"},
+                        {"name":"SHA256SUMS.txt","state":"uploaded","digest":"sha256:$expectedManifest"}]}"""
+                    Reply(uri, 200, meta.byteInputStream(), emptyMap())
+                }
+                "github.com" -> Reply(uri, 503, InputStream.nullInputStream(), emptyMap())
+                "gh-proxy.com" -> {
+                    check(uri.path.endsWith("SHA256SUMS.txt"))
+                    mirrorReads++
+                    Reply(uri, 200, fake.inputStream(), emptyMap())
+                }
+                else -> error("Unexpected site")
+            }
+        }
+        assertFailsWith<ReleaseSourcesExhausted> { job.run(noMeter) {} }
+        check(metadataReads == 1 && mirrorReads == 2)
+    }
+
+    @Test fun verifyEvenOnMirrorAndStopAfterTwoCycles() = fixture { dest, home ->
         val hosts = mutableListOf<String>()
         val job = ReleaseTransfer(release, dest, home) { uri ->
             hosts += uri.host
@@ -256,7 +284,7 @@ class ReleaseTransferTest {
         val meters = mutableListOf<TransferMeter>()
         val control = TransferControl(meters::add)
         check(runCatching { job.run(control) {} }.exceptionOrNull() is IOException && !control.committed)
-        check(hosts == List(6) { if (it % 2 == 0) "github.com" else "gh-proxy.com" })
+        check(hosts == List(4) { if (it % 2 == 0) "github.com" else "gh-proxy.com" })
         check(meters.filter { it.phase == "下载中" }.all { it.total == null && it.etaSeconds == null })
         job.cancel(true) {}
     }
