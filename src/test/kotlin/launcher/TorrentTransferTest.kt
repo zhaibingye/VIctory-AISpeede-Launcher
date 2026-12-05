@@ -2,6 +2,7 @@ package launcher
 
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import net.lingala.zip4j.ZipFile
 import net.lingala.zip4j.model.ZipParameters
 import net.lingala.zip4j.model.enums.EncryptionMethod
@@ -22,6 +23,9 @@ class TorrentTransferTest {
         val hashes: List<String>; val zipInfo: ByteArray
         var missingArchiveMeta = false
         val dest = root.resolve("install")
+        private val state = root.resolve("state")
+        val record = state.resolve("torrent-install-v2/${SeedInstall.key(dest)}.json")
+        val id get() = work.fileName.toString().removePrefix(".victory-download-")
         val zip: ByteArray
         var profile: Path? = null
         lateinit var work: Path
@@ -31,6 +35,16 @@ class TorrentTransferTest {
         var brokenPieces = false
         var partial = true
         var added = 0
+        var leaveLocks = false
+        val lockText = "2147483646\nqbittorrent\nfixture\nfixture-machine\n\n"
+        fun dataLock(job: Path = checkNotNull(profile)) = qtSettingsLocks(job, id).single { it.fileName.toString() == "qBittorrent-data.ini.lock" }
+        fun useOldLayout(): Path {
+            val old = torrentJobPath(record, id, false)
+            Files.move(checkNotNull(profile), old); profile = old
+            val legacy = JsonParser.parseString(TorrentFiles.read(record)).asJsonObject.apply { addProperty("version", 1) }
+            TorrentFiles.save(record, legacy.toString())
+            return old
+        }
         init {
             val path = root.resolve("fixture.zip")
             ZipFile(path.toFile(), "thankyoucyberleek".toCharArray()).use { z ->
@@ -42,8 +56,10 @@ class TorrentTransferTest {
             zipInfo = "d6:lengthi${zip.size}e4:name14:early_xmas.zip12:piece lengthi4096e6:pieces20:".toByteArray() + sha1(zip) + 'e'.code.toByte()
             hashes = if (retain) listOf(info, zipInfo).map { java.util.HexFormat.of().formatHex(sha1(it)) } else listOf(SeedInstall.HASH, SeedInstall.ARCHIVE_HASH)
         }
-        val torrents = Torrents(root.resolve("no-tools"), root.resolve("state"), hashes.first(), hashes.last()) { _, job, id, _ ->
+        val torrents = Torrents(root.resolve("no-tools"), state, hashes.first(), hashes.last()) { _, job, id, _ ->
             starts++; work = dest.resolve(".victory-download-$id"); profile = job
+            check(qtSettingsLocks(job, id).all { Files.notExists(it) }) { "a settings lock was handed back to Qt" }
+            Files.createDirectories(dataLock(job).parent)
             val backup = Files.createDirectories(job.resolve("profile/qBittorrent_Victory${id.replace("-", "")}/data/BT_backup"))
             val present = hashes.filter { Files.exists(backup.resolve("$it.fastresume")) }.toMutableSet()
             Files.writeString(job.resolve("control.json"), "{\"pid\":2147483646,\"started\":\"synthetic\"}")
@@ -91,6 +107,7 @@ class TorrentTransferTest {
                 }
                 override fun close() {
                     closes++
+                    if (leaveLocks) for (lock in qtSettingsLocks(job, id)) Files.writeString(lock, lockText)
                     present.forEach { Files.writeString(backup.resolve("$it.fastresume"), "synthetic") }
                     if (retain) for ((i, meta) in listOf(info, zipInfo).withIndex()) if (i == 0 || !missingArchiveMeta)
                         Files.write(backup.resolve("${hashes[i]}.torrent"), "d4:info".toByteArray() + meta + 'e'.code.toByte())
@@ -172,6 +189,62 @@ class TorrentTransferTest {
         val second = torrents.transfer(dest).run(TransferControl({})) {}
         check(work != oldWork && starts == 2 && added == 4 && Files.exists(second))
         check(Files.readString(moved.resolve("data.bin")) == "user change" && Files.readAllBytes(oldWork.resolve("archive/early_xmas.zip")).contentEquals(zip))
+    }
+
+    @Test fun ownedQtLocksDoNotBlockResumeOrPurge() = fixture {
+        leaveLocks = true; val job = torrents.transfer(dest)
+        repeat(2) {
+            pause(job) { it.detail.startsWith("downloading · ") }
+            check(profile == torrentJobPath(record, id, true) && Files.exists(dataLock()))
+        }
+        check(added == 2 && starts == 2 && closes == 2)
+        job.cancel(true) {}
+        check(Files.notExists(work) && Files.notExists(profile!!) && Files.notExists(record))
+    }
+
+    @Test fun legacyQtLockIsPreservedAndResumeUsesTheSamePayloadAndFastresume() = fixture {
+        val job = torrents.transfer(dest)
+        pause(job) { it.detail.startsWith("downloading · ") }
+        val oldWork = work; val oldJob = useOldLayout(); val lock = Files.writeString(dataLock(), lockText)
+        partial = false
+        val result = job.run(TransferControl({})) {}
+        check(Files.exists(result) && work == oldWork && starts == 2 && added == 2)
+        check(profile == torrentJobPath(record, id, true) && Files.notExists(oldJob) && Files.notExists(lock))
+        val saved = Files.list(record.parent).use { it.filter { p -> p.fileName.toString().startsWith("preserved-qt-") }.toList() }.single()
+        check(Files.readString(saved) == lockText)
+    }
+
+    @Test fun interruptedProfileRenameRecoversUsingTheRecordedDirectoryIdentity() = fixture {
+        val job = torrents.transfer(dest)
+        pause(job) { it.detail.startsWith("downloading · ") }
+        val oldJob = useOldLayout(); val short = torrentJobPath(record, id, true)
+        Files.createDirectory(short)
+        check(runCatching { job.run(TransferControl({})) {} }.isFailure && starts == 1)
+        Files.delete(short); Files.move(oldJob, short) // interruption after rename, before ledger save
+        pause(job) { it.detail.startsWith("downloading · ") }
+        check(profile == short && starts == 2 && added == 2)
+        check(JsonParser.parseString(TorrentFiles.read(record)).asJsonObject["version"].asInt == 2)
+    }
+
+    @Test fun legacyPairCleanupWorksEvenAfterControlRecordWasRemoved() = fixture {
+        val job = torrents.transfer(dest)
+        pause(job) { it.detail.startsWith("downloading · ") }
+        val oldJob = useOldLayout(); Files.writeString(dataLock(), lockText)
+        Files.delete(oldJob.resolve("control.json"))
+        for (part in SeedPart.entries) check(job.requestPart(part, PartAction.PURGE))
+        check(runCatching { job.run(TransferControl({})) {} }.exceptionOrNull() is PairRemoved)
+        check(starts == 1 && Files.notExists(record) && Files.notExists(oldJob) && Files.notExists(work))
+        val saved = Files.list(record.parent).use { it.filter { p -> p.fileName.toString().startsWith("preserved-qt-") }.toList() }.single()
+        check(Files.readString(saved) == lockText)
+    }
+
+    @Test fun aForeignFileAtTheLegacyLockPathIsNotMovedOrDeleted() = fixture {
+        val job = torrents.transfer(dest)
+        pause(job) { it.detail.startsWith("downloading · ") }
+        useOldLayout(); val foreign = Files.writeString(dataLock(), "not a Qt lock")
+        val error = runCatching { job.run(TransferControl({})) {} }.exceptionOrNull()
+        check(error?.message?.contains("暂存文件与任务记录不符") == true && starts == 1)
+        check(runCatching { job.cancel(true) {} }.isFailure && Files.readString(foreign) == "not a Qt lock")
     }
 
     @Test fun keepDropsBothRecordsPurgeWorksBeforeMetadata() = fixture {

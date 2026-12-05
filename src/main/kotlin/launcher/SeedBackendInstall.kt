@@ -120,11 +120,14 @@ internal object SeedInstall {
         val dest = final.parent; val home = state.toAbsolutePath().normalize().resolve("torrent-install-v2"); val k = key(dest)
         val record = TorrentFiles.file(home.resolve("$k.json"))
         val header = Files.newInputStream(record, NOFOLLOW_LINKS).use { it.readNBytes(256) }
-        val prepared = JsonReader(header.inputStream().reader(Charsets.UTF_8)).use { r ->
-            r.beginObject(); require(r.nextName() == "version" && r.nextInt() == 1 && r.nextName() == "id" && r.nextString() == id &&
-                r.nextName() == "sealed" && r.nextBoolean() && r.nextName() == "prepared") { "当前安装代或发布状态不匹配" }; r.nextBoolean()
+        val (prepared, compact) = JsonReader(header.inputStream().reader(Charsets.UTF_8)).use { r ->
+            r.beginObject(); require(r.nextName() == "version")
+            val version = r.nextInt()
+            require(version in 1..2 && r.nextName() == "id" && r.nextString() == id && r.nextName() == "sealed" && r.nextBoolean() &&
+                r.nextName() == "prepared") { "当前安装代或发布状态不匹配" }
+            r.nextBoolean() to (version == 2)
         }
-        val job = TorrentFiles.directories(home.resolve("$k-$id"), false)
+        val job = TorrentFiles.directories(torrentJobPath(record, id, compact), false)
         val marker = TorrentFiles.file(job.resolve("seed.json")); torrentStamp(id, marker)
         val m = manifest(marker)
         require(m["version"].asInt == 2 && m["id"].asString == id) { "不是支持双任务的安装清单" }

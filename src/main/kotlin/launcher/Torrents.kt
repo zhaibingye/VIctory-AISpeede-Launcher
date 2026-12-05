@@ -112,12 +112,14 @@ class Torrents internal constructor(val tools: Path, val state: Path, gameHash: 
                 if (!plan.values.all { it == TorrentIntent.READY } && plan.none { (p, m) -> !parts.blocked(p) &&
                         (m == TorrentIntent.DOWNLOAD || m.cleaning || m == TorrentIntent.PAUSING) }) throw PairDormant()
                 // Before loading ANY fastresume, check both complete trees, including configuration.
-                try { o.verify(::active) }
+                try { o.preserveLegacyLocks(log); o.verify(::active); active(); o.compactProfile() }
                 catch (e: CancellationException) { throw e }
                 catch (e: Exception) {
                     throw IOException("无法安全续传；请保留暂存文件，不要用「清除下载内容」尝试恢复。\n${e.message}", e)
                 }
-                o.remove(::active) { it.startsWith(o.image) || it.startsWith(o.scratch) || it == o.seedManifest || it == o.seedMeta || it == o.archiveMeta }
+                val locks = qtSettingsLocks(o.job, o.id)
+                o.remove(::active) { it in locks || it.startsWith(o.image) || it.startsWith(o.scratch) ||
+                    it == o.seedManifest || it == o.seedMeta || it == o.archiveMeta }
                 try { o.mkdir(o.job); o.mkdir(o.work) } finally { o.save() }
                 expectProfile(o, o.job, o.id, emptyList())
                 for (item in pair) if (!plan.getValue(item.part).removed) item.admitRecords(o)
@@ -161,7 +163,7 @@ class Torrents internal constructor(val tools: Path, val state: Path, gameHash: 
                 if (parts.freezeIf { modes -> modes.all { it.removed } }) {
                     val purge = parts.plan().values.all { it == TorrentIntent.PURGED }
                     o.persistParts(parts.plan()); requireClientStopped(o.job); o.requireSeedClientsStopped()
-                    removeAssets(o, purge)
+                    removeAssets(o, purge, log)
                     if (purge) Files.delete(TorrentFiles.file(record)) else { o.partPlan = emptyMap(); o.save() }
                     terminal = true; throw PairRemoved()
                 }
@@ -202,14 +204,15 @@ class Torrents internal constructor(val tools: Path, val state: Path, gameHash: 
                 require(o.ticket == ticket) { "Another task owns this workspace; no files removed" }
                 if (o.sealed || !Files.notExists(final, NOFOLLOW_LINKS)) { log("已发布的安装与原始 ZIP 均已保留。"); return@locked }
                 requireClientStopped(o.job); o.requireSeedClientsStopped() // offline, never start a client for cleanup
-                removeAssets(o, purge)
+                removeAssets(o, purge, log)
                 if (purge) Files.delete(TorrentFiles.file(record))
                 log(if (purge) "已清除两个下载任务及其暂存文件。" else "已清除两个下载任务的记录；已下载的数据可在下次安装时重新校验使用。")
             }
         }
 
-        private fun removeAssets(o: TorrentOwnership, purge: Boolean) {
+        private fun removeAssets(o: TorrentOwnership, purge: Boolean, log: (String) -> Unit) {
             require(!o.sealed) { "Cannot cancel a committed publication" }
+            o.preserveLegacyLocks(log)
             // A kept cache needs only the two data folders and their positive ownership manifest.
             o.remove { p -> purge || (p != o.work && pair.none { p.startsWith(o.work.resolve(it.folder)) }) }
             o.verify({}) // also detect unowned roots/entries that were never in the ledger
@@ -303,11 +306,20 @@ internal fun requireClientStopped(job: Path) {
     }
 }
 
+private val settingsInis = listOf("qBittorrent.ini", "qBittorrent_new.ini", "qBittorrent-data.ini")
+private fun profileBase(job: Path, id: String) = job.resolve("profile/qBittorrent_Victory${id.replace("-", "")}")
+internal fun qtSettingsLocks(job: Path, id: String): Set<Path> = settingsInis.flatMapTo(mutableSetOf()) { ini ->
+    val base = profileBase(job, id)
+    listOf(base.resolve("config/$ini.lock"), base.resolve("config/$ini.lock.rmlock"))
+}
+
 internal fun expectProfile(o: TorrentOwnership, job: Path, id: String, hashes: List<String>) {
     o.expect(job.resolve("control.json"))
-    val base = job.resolve("profile/qBittorrent_Victory${id.replace("-", "")}")
+    val base = profileBase(job, id)
+    for (file in qtSettingsLocks(job, id)) o.expect(file)
+    for (ini in settingsInis) o.expect(base.resolve("config/$ini"))
     for (dir in listOf("cache", "config", "data", "downloads", "data/BT_backup", "data/logs", "data/rss/articles", "config/rss")) o.expect(base.resolve(dir), true)
-    for (file in listOf("config/qBittorrent.ini", "config/qBittorrent_new.ini", "config/qBittorrent-data.ini", "config/lockfile",
+    for (file in listOf("config/lockfile",
         "config/categories.json", "config/watched_folders.json", "config/rss/feeds.json", "config/rss/download_rules.json",
         "data/BT_backup/queue", "data/GeoDB/dbip-country-lite.mmdb", "data/logs/qbittorrent.log", "data/web_clientdata.json",
         "data/BackupTorrentFiles.db", "data/BackupTorrentFiles.db-wal", "data/BackupTorrentFiles.db-shm")) o.expect(base.resolve(file))

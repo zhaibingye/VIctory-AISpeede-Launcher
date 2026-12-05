@@ -6,6 +6,7 @@ import com.sun.nio.file.ExtendedOpenOption.NOSHARE_DELETE
 import com.sun.nio.file.ExtendedOpenOption.NOSHARE_WRITE
 import java.io.IOException
 import java.nio.ByteBuffer
+import java.nio.channels.Channels
 import java.nio.channels.FileChannel
 import java.nio.file.*
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
@@ -20,8 +21,8 @@ internal class TorrentWritePending(val path: Path, cause: IOException) :
  * deletion authority. Freeze actual, approved engine outputs at shutdown, then compare identities on purge.
  * The manifest is in launcher state, never inside either tree that it describes. All access is under install.lock. */
 internal class TorrentOwnership private constructor(val record: Path, private val destination: Path, val id: String,
-                                                    var ticket: String) {
-    val job = record.resolveSibling("${record.fileName.toString().substringBefore('.')}-$id")
+                                                    var ticket: String, private var compactJob: Boolean) {
+    val job get() = torrentJobPath(record, id, compactJob)
     val work = destination.resolve(".victory-download-$id")
     val image = work.resolve("image")
     val scratch = work.resolve("entry")
@@ -30,10 +31,10 @@ internal class TorrentOwnership private constructor(val record: Path, private va
     var sealed = false
     var prepared = false
     var partPlan: Map<SeedPart, TorrentIntent> = emptyMap()
-    val seedMeta = job.resolve("game.torrent")
-    val archiveMeta = job.resolve("archive.torrent")
-    val seedManifest = job.resolve("seed.json")
-    val seedClient = job.resolve("seed-client")
+    val seedMeta get() = job.resolve("game.torrent")
+    val archiveMeta get() = job.resolve("archive.torrent")
+    val seedManifest get() = job.resolve("seed.json")
+    val seedClient get() = job.resolve("seed-client")
     private val owned = mutableMapOf<Path, String>()
     // A read-only receipt of published files, NOT deletion authority. Never walk or remove the install.
     private val published = JsonObject()
@@ -44,19 +45,33 @@ internal class TorrentOwnership private constructor(val record: Path, private va
             val json = if (Files.notExists(record, NOFOLLOW_LINKS)) null else
                 JsonParser.parseString(TorrentFiles.read(record, 256L shl 20)).asJsonObject
             if (json == null) {
-                val o = TorrentOwnership(record, dest, UUID.randomUUID().toString(), ticket)
+                val o = TorrentOwnership(record, dest, UUID.randomUUID().toString(), ticket, compactJob = true)
                 check(Files.notExists(o.job, NOFOLLOW_LINKS) && Files.notExists(o.work, NOFOLLOW_LINKS)) { "Workspace collision" }
                 return o
             }
-            require(json["destination"].asString == TorrentFiles.key(dest) && json["version"].asInt == 1) { "Wrong torrent ownership record" }
-            val o = TorrentOwnership(record, dest, UUID.fromString(json["id"].asString).toString(), json["ticket"].asString)
+            val version = json["version"].asInt
+            require(json["destination"].asString == TorrentFiles.key(dest) && version in 1..2) { "Wrong torrent ownership record" }
+            val id = UUID.fromString(json["id"].asString).toString()
+            val assets = json.getAsJsonObject("assets")
+            var compact = version == 2
+            val short = torrentJobPath(record, id, true)
+            if (!compact && Files.notExists(torrentJobPath(record, id, false), NOFOLLOW_LINKS) && !Files.notExists(short, NOFOLLOW_LINKS)) {
+                // A crash between the same-volume rename and save must not hide the old ownership
+                // stamps, or adopt an unrelated directory at the new path.
+                val expected = requireNotNull(assets["job"]) { "Unknown compact qBittorrent workspace: $short" }
+                require(TorrentFiles.attrs(short).let { it.isDirectory && torrentStamp(id, short, it) == expected.asString }) {
+                    "Compact qBittorrent workspace identity changed: $short"
+                }
+                compact = true
+            }
+            val o = TorrentOwnership(record, dest, id, json["ticket"].asString, compact)
             o.sealed = json["sealed"]?.asBoolean ?: false
             o.prepared = json["prepared"]?.asBoolean ?: false
             json.getAsJsonObject("downloadParts")?.let { plan ->
                 require(plan.size() == SeedPart.entries.size) { "Invalid paired task plan" }
                 o.partPlan = SeedPart.entries.associateWith { TorrentIntent.valueOf(plan[it.name].asString) }
             }
-            for ((key, stamp) in json.getAsJsonObject("assets").entrySet()) {
+            for ((key, stamp) in assets.entrySet()) {
                 val rel = TorrentFiles.relative(key, workspaceKey = true)
                 val root = when (rel.getName(0).toString()) { "work" -> o.work; "job" -> o.job; else -> error("Invalid asset root") }
                 val path = if (rel.nameCount == 1) root else root.resolve(rel.subpath(1, rel.nameCount))
@@ -95,11 +110,52 @@ internal class TorrentOwnership private constructor(val record: Path, private va
         }
         TorrentFiles.save(record, JsonObject().apply {
             // Keep the generation/state header bounded: available() and orphan checks never read 'assets'.
-            addProperty("version", 1); addProperty("id", id); addProperty("sealed", sealed); addProperty("prepared", prepared)
+            addProperty("version", if (compactJob) 2 else 1); addProperty("id", id); addProperty("sealed", sealed); addProperty("prepared", prepared)
             addProperty("ticket", ticket); addProperty("destination", TorrentFiles.key(destination)); add("assets", assets)
             if (partPlan.isNotEmpty()) add("downloadParts", JsonObject().apply { partPlan.forEach { (part, intent) -> addProperty(part.name, intent.name) } })
             if (!published.isEmpty) add("published", published)
         }.toString())
+    }
+
+    /** Called after preflight, before admitting any writers. Qt 6.10's Windows QLockFile can
+     * create a long path but uses unprefixed Win32 deletion. Drop the redundant destination hash
+     * from the profile path, leaving the ledger, UUID, and payload save paths unchanged. */
+    fun compactProfile() {
+        if (compactJob) return
+        check(!sealed && writers.isEmpty())
+        val old = job; val short = torrentJobPath(record, id, true)
+        check(Files.notExists(short, NOFOLLOW_LINKS)) { "Workspace collision: $short" }
+        val moved = !Files.notExists(old, NOFOLLOW_LINKS)
+        if (moved) { fingerprint(old); Files.move(old, short) }
+        for (p in owned.keys.filter { it.startsWith(old) }) {
+            val stamp = owned.remove(p)!!
+            if (moved) owned[short.resolve(old.relativize(p))] = stamp
+        }
+        compactJob = true; save()
+    }
+
+    /** Compatibility with ledgers that did not list Qt locks. Once the private client has stopped,
+     * preserve a recognizable legacy lock outside the profile; never mark it as owned or delete it.
+     * This also works if an earlier partial purge removed control.json but left the owned folders. */
+    fun preserveLegacyLocks(log: (String) -> Unit) {
+        if (compactJob) return
+        requireClientStopped(job)
+        for (p in qtSettingsLocks(job, id)) {
+            if (p in owned || Files.notExists(p, NOFOLLOW_LINKS)) continue
+            val file = TorrentFiles.file(p)
+            var parent = p.parent
+            while (parent != job.parent) { fingerprint(parent); parent = parent.parent }
+            // A live Qt writer holds the lock with FILE_SHARE_READ only. No moving an occupied file.
+            FileChannel.open(file, StandardOpenOption.READ, NOFOLLOW_LINKS, NOSHARE_WRITE).use { ch ->
+                val bytes = Channels.newInputStream(ch).readNBytes(1025)
+                val lines = bytes.toString(Charsets.UTF_8).split('\n')
+                if (bytes.size > 1024 || lines.size != 6 || lines.last().isNotEmpty() ||
+                    lines[0].toLongOrNull()?.let { it in 1L..0xffffffffL } != true || !lines[1].equals("qbittorrent", true)) return@use
+                val backup = record.resolveSibling("preserved-qt-$id-${UUID.randomUUID()}-${p.fileName}")
+                Files.move(file, backup) // same state volume, non-replacing; no deletion authority is granted
+                log("已保留旧版下载器的残留锁文件：$backup")
+            }
+        }
     }
 
     /** Called only after createDirectory/createLink or non-replacing publication of an assembler output. */
@@ -288,6 +344,9 @@ internal class TorrentOwnership private constructor(val record: Path, private va
         }
     }
 }
+
+internal fun torrentJobPath(record: Path, id: String, compact: Boolean): Path =
+    record.resolveSibling(if (compact) id else "${record.fileName.toString().substringBefore('.')}-$id")
 
 internal fun torrentStamp(id: String, p: Path, attrs: BasicFileAttributes = TorrentFiles.attrs(p), markNew: Boolean = false): String {
     require(attrs.isDirectory || attrs.isRegularFile)

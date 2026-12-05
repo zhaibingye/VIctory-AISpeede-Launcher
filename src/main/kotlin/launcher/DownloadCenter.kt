@@ -311,14 +311,15 @@ internal class DownloadCenter(val log: (String) -> Unit, val changed: () -> Unit
 
     private fun fail(slot: Slot, message: String, sourcesExhausted: Boolean = false) {
         slot.row = slot.row.copy(phase = DownloadPhase.FAILED, message = message, dormant = false, sourcesExhausted = sourcesExhausted)
-        // A failed flush/cleanup isn't a successful exit. Keep the exact operation available for inspection/retry.
+        // Report a failed flush/cleanup separately from a successful pause. The coordinator decides
+        // whether to leave the failure behind, but only after the process sweep.
         if (closing && !disposed && drainError == null) drainError = "${slot.row.title}：$message"
         note("${slot.row.title}：$message")
     }
 
     /** Always use this for orderly exit, even if !hasWorking: an earlier cancellation may still need cleanup.
      * Paused jobs keep their durable resume data. External work, commits and previously accepted cancellations
-     * drain (a failed cleanup retries its original mode once). A fresh failure reopens controls instead of exiting. */
+     * drain (a failed cleanup retries its original mode once). Report any remaining failure to the coordinator. */
     fun pauseForExit(onReady: () -> Unit) = pauseForExit(null, onReady)
     fun pauseForExit(onFailure: ((String) -> Unit)?, onReady: () -> Unit) {
         edt(); if (closing || disposed) return
@@ -333,8 +334,10 @@ internal class DownloadCenter(val log: (String) -> Unit, val changed: () -> Unit
     }
     fun dispose() {
         edt(); if (disposed) return
+        val alreadyDrained = closing && ready == null && !hasWorking
         disposed = true; closing = true; ready = null
-        quiesce() // also safe on unexpected window disposal; no worker joins on the EDT
+        // Do not start another retry after the coordinator finished its last process sweep.
+        if (!alreadyDrained) quiesce() // handle unexpected disposal without joining workers on the EDT
     }
     private fun pauseDrained(slot: Slot): Boolean {
         if (slot.job == null || slot.row.phase != DownloadPhase.RUNNING) return false

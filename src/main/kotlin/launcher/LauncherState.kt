@@ -45,15 +45,20 @@ internal class PrivateTransferGate(
         }
     }
 
-    fun seal(done: (Throwable?) -> Unit) {
+    /** Only a confirmed exit may accept an incomplete disk operation. It still waits for every
+     * worker and cannot waive the private process sweep. A game handoff requires both to succeed. */
+    fun seal(acceptIncompleteDrain: (String) -> Boolean = { false }, done: (Throwable?) -> Unit) {
         check(!sealed && !downloads.closing)
         sealed = true; verified = false
         var pending = 2
         var drainError: Throwable? = null
         fun verify() {
             verifySealed { stopError ->
-                if (stopError != null) drainError?.let(stopError::addSuppressed)
-                done(stopError ?: drainError)
+                val failure = drainError
+                if (stopError != null) {
+                    failure?.let(stopError::addSuppressed)
+                    done(stopError)
+                } else done(failure?.takeUnless { acceptIncompleteDrain(it.message.orEmpty()) })
             }
         }
         fun drained() {
@@ -235,7 +240,7 @@ internal class LauncherState(val lib: Library, val dialogs: HostDialogs, val onE
         val question = when {
             canCancelPrecompile -> "退出会取消尚未完成的预编译和后续启动，不清理已写入的缓存，也不会关闭已启动的游戏。是否退出？"
             launching != null -> "退出启动器？已启动的转译器不会被终止；若尚未启动，将取消启动。"
-            downloads.hasWorking || seeds.working -> "退出时将暂停下载和做种，保留进度及做种计划；已接受的清理、安装收尾和外部任务需先完成。是否退出？"
+            downloads.hasWorking || seeds.working -> "退出时将暂停下载和做种，并等待清理、安装收尾和外部任务结束。若有操作失败，将记录原因并保留剩余文件。是否退出？"
             preparation != null -> "退出将取消本次自动启动。是否退出？"
             else -> null
         }
@@ -260,7 +265,9 @@ internal class LauncherState(val lib: Library, val dialogs: HostDialogs, val onE
     }
 
     private fun beginHandoff() {
-        gate.seal { error ->
+        gate.seal(acceptIncompleteDrain = { message ->
+            exiting.also { if (it) log("专用下载器已停止；退出时仍有传输操作未完成：$message") }
+        }) { error ->
             when {
                 error != null -> abortHandoff("停止传输", error)
                 exiting -> finishSealed()

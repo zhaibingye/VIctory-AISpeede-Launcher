@@ -206,6 +206,42 @@ class LauncherHandoffTest {
         } finally { edt { center.dispose() } }
     }
 
+    @Test fun exitCanLeaveAnIncompleteCleanupOnlyAfterThePrivateProcessSweepSucceeds() {
+        val unverified = IllegalStateException("private process still active")
+        for (stopError in listOf(null, unverified)) {
+            val center = edt { DownloadCenter({}) }
+            val entered = CountDownLatch(1); val cleaning = CountDownLatch(1); val release = CountDownLatch(1)
+            val swept = CountDownLatch(1); val finished = CountDownLatch(1)
+            val warnings = mutableListOf<String>(); var result: Throwable? = null
+            val job = object : ManagedTransfer {
+                override fun run(control: TransferControl, log: (String) -> Unit): Path {
+                    entered.countDown()
+                    while (true) { control.checkpoint(); Thread.sleep(2) }
+                }
+                override fun cancel(purge: Boolean, log: (String) -> Unit) {
+                    check(purge); cleaning.countDown(); release.waitFor(); error("preserved files")
+                }
+            }
+            val gate = PrivateTransferGate(center, { it() }, {}, { swept.countDown(); it(stopError) })
+            try {
+                edt { center.start(DownloadKind.GAME, "pair", "test", job) { error("unexpected commit") } }
+                entered.waitFor(); edt { center.cancel(DownloadKind.GAME, true) }; cleaning.waitFor()
+                edt { gate.seal(acceptIncompleteDrain = { warnings += it; true }) { result = it; finished.countDown() } }
+                assertEquals(1L, swept.count, "still waiting for cleanup")
+                release.countDown(); finished.waitFor()
+                edt {
+                    assertFalse(center.hasWorking)
+                    assertSame(stopError, result)
+                    if (stopError == null) {
+                        assertContains(warnings.single(), "preserved files")
+                        center.dispose()
+                        assertFalse(center.hasWorking, "disposing after the sweep must not launch another purge")
+                    } else assertTrue(warnings.isEmpty())
+                }
+            } finally { release.countDown(); edt { center.dispose() } }
+        }
+    }
+
     @Test fun pendingPurgeAndExternalJobBothDrainAndFailureReopensForExactRetry() {
         val center = edt { DownloadCenter({}) }
         val entered = CountDownLatch(1); val cleaning = CountDownLatch(1); val releaseCleanup = CountDownLatch(1)
