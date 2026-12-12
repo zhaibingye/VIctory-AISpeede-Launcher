@@ -26,7 +26,7 @@ internal data class LauncherVersion(val major: Int, val minor: Int, val patch: I
 internal sealed interface LauncherUpdateStatus {
     data object Idle : LauncherUpdateStatus
     data object Checking : LauncherUpdateStatus
-    data class NoUpdate(val latest: LauncherVersion, val running: LauncherVersion, val fromCloud: Boolean = false) : LauncherUpdateStatus
+    data class NoUpdate(val latest: LauncherVersion, val running: LauncherVersion) : LauncherUpdateStatus
     data class Available(val candidate: LauncherUpdates.Candidate, val target: Path) : LauncherUpdateStatus
     data class Ready(val version: LauncherVersion, val staged: Path, val manifestHash: String) : LauncherUpdateStatus
     data class Failed(val detail: String) : LauncherUpdateStatus
@@ -35,11 +35,10 @@ internal sealed interface LauncherUpdateStatus {
         Idle -> "可手动检查 GitHub 上的启动器正式版。"
         Checking -> "正在按来源顺序检查启动器正式版……"
         is NoUpdate -> when {
-            fromCloud -> "备用网盘未发现比当前版本更新的启动器（网盘最新版 v$latest）。"
             latest == running -> "当前已是最新正式版 v$latest。"
             else -> "GitHub 最新正式版为 v$latest；当前版本更高，不会降级。"
         }
-        is Available -> "发现新版 v${candidate.version}。校验值来源：${candidate.checksumSource}。是否下载安装，由你决定。"
+        is Available -> "发现新版 v${candidate.version}，可下载 Windows x64 便携包。"
         is Ready -> "新版 v$version 已就绪。确认后将退出并在当前目录更新。"
         is Failed -> "检查启动器更新失败：$detail。请稍后重试。"
     }
@@ -53,82 +52,35 @@ internal object LauncherUpdates {
         checkNotNull(LauncherVersion.parse(version)) { "Invalid packaged launcher version" }
     }
 
-    class Candidate(val version: LauncherVersion, val digest: String?, val proxyChecksum: Boolean) {
-        val fromCloud get() = digest == null
-        val checksumSource get() = when {
-            fromCloud -> "$CLOUD_SOURCE_LABEL（不查 SHA-256）"
-            proxyChecksum -> "gh-proxy.com"
-            else -> "GitHub 官方"
-        }
-        val release get() = Release("v$version", false, assetName(version))
-        val url get() = assetUrl(version, release.name)
+    class Candidate(val version: LauncherVersion) {
+        val release = Release("v$version", false, assetName(version))
+        val url get() = "$LAUNCHER_REPOSITORY/releases/download/v$version/${release.name}"
     }
 
-    private data class Latest(val version: LauncherVersion, val proof: ReleaseProof?)
     private fun assetName(version: LauncherVersion) = "VIctoryLauncher-v$version-windows-x64.zip"
-    private fun assetUrl(version: LauncherVersion, file: String) = "$LAUNCHER_REPOSITORY/releases/download/v$version/$file"
 
-    fun check(parent: Path, currentVersion: LauncherVersion = current, cloud: CloudReleaseSource? = null,
+    fun check(parent: Path, currentVersion: LauncherVersion = current,
               priority: DownloadPriority = DownloadPriority.GITHUB,
-              open: (URI) -> HttpsURLConnection = Releases::connect): LauncherUpdateStatus {
-        val official = mutableMapOf<LauncherVersion, ReleaseProof>()
-        return Releases.cycleSources("检查启动器更新", priority.sources(cloud != null)) { source, _, _ ->
-            if (source == ReleaseSource.CLOUD) {
-                val version = checkNotNull(cloud).latest(CloudPackage.LAUNCHER).version
-                if (version <= currentVersion) LauncherUpdateStatus.NoUpdate(version, currentVersion, fromCloud = true)
-                else offer(parent, Candidate(version, null, false))
-            } else {
-                val latest = metadata("$API/latest", source.proxy, currentVersion, open)
-                val version = latest.version
-                if (latest.proof == null) LauncherUpdateStatus.NoUpdate(version, currentVersion)
+              open: (URI) -> HttpsURLConnection = Releases::connect): LauncherUpdateStatus =
+        Releases.cycleSources("检查启动器更新", priority) { source, _ ->
+            Releases.releaseJson("$API/latest", source.proxy, open) { meta ->
+                releaseCheck(meta.githubFlag("draft") == false && meta.githubFlag("prerelease") == false) {
+                    "没有返回有效的启动器正式版。"
+                }
+                val version = meta.githubText("tag_name")?.takeIf { it.startsWith("v") }?.let { LauncherVersion.parse(it.drop(1)) }
+                    ?: throw IOException("无效的启动器版本标签。")
+                if (version <= currentVersion) LauncherUpdateStatus.NoUpdate(version, currentVersion)
                 else {
-                    if (!source.proxy) official[version] = latest.proof
-                    else if (version !in official) {
-                        // Preference changes discovery, not trust: try official metadata for the exact same release.
-                        try {
-                            val pin = metadata("$API/tags/v$version", false, currentVersion, open)
-                            if (pin.version == version && pin.proof != null) official[version] = pin.proof
-                        } catch (_: IOException) { /* try the official checksum file next */ }
+                    releaseCheck(Releases.uploadedAssets(meta).count { it == assetName(version) } == 1) {
+                        "未找到唯一的 Windows x64 便携包。"
                     }
-                    offer(parent, checkedCandidate(version, official[version], latest.proof.takeIf { source.proxy }, open))
+                    LauncherUpdateStatus.Available(Candidate(version), parent.toAbsolutePath().normalize())
                 }
             }
         }
-    }
-
-    private fun metadata(url: String, proxy: Boolean, currentVersion: LauncherVersion, open: (URI) -> HttpsURLConnection): Latest =
-        Releases.releaseJson(url, proxy, open) { meta ->
-            releaseCheck(meta.githubFlag("draft") == false && meta.githubFlag("prerelease") == false) {
-                "没有返回有效的启动器正式版。"
-            }
-            val version = meta.githubText("tag_name")?.takeIf { it.startsWith("v") }?.let { LauncherVersion.parse(it.drop(1)) }
-                ?: throw IOException("无效的启动器版本标签。")
-            if (version <= currentVersion) Latest(version, null)
-            else {
-                val assets = Releases.uploadedAssets(meta)
-                val asset = assets.singleOrNull { it.name == assetName(version) }
-                    ?: throw IOException("新版缺少完整 Windows x64 便携包。")
-                Latest(version, Releases.releaseProof(assets, asset))
-            }
-        }
-
-    private fun checkedCandidate(version: LauncherVersion, official: ReleaseProof?, mirror: ReleaseProof?,
-                                 open: (URI) -> HttpsURLConnection): Candidate {
-        official?.digest?.let { return Candidate(version, it, false) }
-        return Releases.attempts("获取启动器校验值", {}, rounds = 1) { proxy, _ ->
-            // Known official pins remain binding in a mirror-preferred session and across fallback attempts.
-            val proof = official ?: mirror.takeIf { proxy }
-            val listed = if (proxy && official?.sumsDigest == null) mirror?.digest else null
-            val digest = listed ?: Releases.readChecksum(assetName(version), proof, proxy, open) { assetUrl(version, it) }
-            Candidate(version, digest, proxy && official?.sumsDigest == null)
-        }
-    }
-
-    private fun offer(parent: Path, candidate: Candidate) =
-        LauncherUpdateStatus.Available(candidate, parent.toAbsolutePath().normalize())
 }
 
-/** The verified image is temporary. Only the post-exit helper can change live program files. */
+/** The staged image is temporary. Only the post-exit helper can change live program files. */
 internal class LauncherUpdateImage(val update: LauncherUpdates.Candidate) {
     private val stageName = ".vlu-${java.util.UUID.randomUUID()}"
     fun staging(root: Path): Path = root.resolve(stageName)
@@ -167,8 +119,8 @@ internal class LauncherUpdateImage(val update: LauncherUpdates.Candidate) {
         return image
     }
 
-    fun transfer(parent: Path, home: Path = stateDir.resolve("launcher-updates"), cloud: CloudReleaseSource? = null,
+    fun transfer(parent: Path, home: Path = stateDir.resolve("launcher-updates"),
                  priority: DownloadPriority = DownloadPriority.GITHUB,
                  open: (URI) -> HttpsURLConnection = Releases::connect): ManagedTransfer =
-        ReleaseTransfer(update.release, parent, home, this, cloud, priority, open)
+        ReleaseTransfer(update.release, parent, home, this, priority, open)
 }

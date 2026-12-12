@@ -11,12 +11,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import java.awt.Desktop
 import java.awt.EventQueue
-import java.net.URI
 import java.nio.file.Path
 
 @Composable internal fun <T> Tiles(items:List<T>,threshold:Dp=560.dp,cell:@Composable (T)->Unit) {
@@ -45,35 +43,31 @@ import java.nio.file.Path
     val inUse by remember(this,kind) { derivedStateOf { occupied(kind) } }
     return inUse
 }
-@Composable internal fun LaunchPage(app: LauncherState) {
-    when (app.launchTab) {
-        LaunchTab.START -> StartPage(app)
-        LaunchTab.GRAPHICS -> Panel("画面设置", Mark.SLIDERS) {
-            val gpu = app.gpu?.gpu
-            if (gpu != null) Body("${gpu.name}   ·   Shader Model ${gpu.smText}", color = Ink)
-            Body("「跟随转译器」不覆盖 F1 中保存的偏好。")
-            Tiles(listOf(console, bvh, sr, quality, fg, language), 480.dp) { opt ->
-                OptionMenu(opt, app.selected(opt), app.availableChoices(opt)) { app.setOption(opt, it) }
-            }
-            Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp), color = Mist) {
-                Body(app.graphicsHint, Modifier.padding(11.dp))
-            }
-        }
-        LaunchTab.KEYS -> Panel("按键教程", Mark.INFO) {
-            OptionMenu(mouseCapture, app.selected(mouseCapture), mouseCapture.choices) { app.setOption(mouseCapture, it) }
-            GameControls(app.selected(mouseCapture).value == "1")
-        }
+@Composable private fun AdapterMenu(app: LauncherState) {
+    val choices = adapters.map { Choice(it.id, it.title) }
+    ChoiceMenu("转译器", choices.single { it.value == app.adapter.id }, choices) { choice ->
+        app.selectAdapter(adapters.single { it.id == choice.value })
     }
 }
 
-@Composable private fun StartPage(app: LauncherState) {
-    Panel("启动方式", Mark.PLAY, if (app.lib.ready) "文件已就绪" else "待准备") {
+@Composable internal fun StartPage(app: LauncherState) {
+    Panel("启动游戏", Mark.PLAY, if (app.lib.ready) "文件已就绪" else "待准备") {
+        Tiles(listOf(true,false)) { first ->
+            if (first) AdapterMenu(app)
+            else if (app.adapter == LarpAdapter)
+                OptionMenu(larpEntry, app.entry, larpEntry.choices, app::selectEntry)
+            else Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Eyebrow("官方默认入口")
+                Body("主机模式和画面设置请在游戏内按 F1 或 F10 调整。")
+            }
+        }
+        if (app.adapter == LarpAdapter) Body("XSS 固定使用 Series S。XSX 入口优先沿用菜单选择，游戏内按 F10 调整。")
         Actions {
             Action("启动游戏", app::launch, app.canLaunch, primary = true, symbol = Mark.PLAY)
-            Action("预编译后启动", app::launchWithPrecompile, app.canLaunch, symbol = Mark.CHIP)
-            if (app.canCancelPrecompile) Action("取消预编译", app::cancelPrecompile)
+            Action("管理存档", { app.page = Section.DATA })
+            Body("统一存档 · ${app.profileId}    最近备份 · ${app.lastBackup}")
         }
-        Body(app.preparingMessage ?: app.busy ?: "普通启动跳过预编译。缺少文件时，确认后自动补齐。")
+        Body(app.preparingMessage ?: app.busy ?: "缺少文件时，确认后自动下载。启动前会备份当前进度。")
     }
     Panel("文件位置", Mark.FOLDER) {
         val entries = app.localVersions
@@ -95,47 +89,10 @@ import java.nio.file.Path
         }
         Tiles(listOf(false, true)) { engine ->
             val choose: (() -> Unit)? = if (app.busy == null) ({ app.choose(engine) }) else null
-            if (engine) FileTile("转译器位置", ENGINE, app.engine, choose)
+            if (engine) FileTile("转译器位置", app.adapter.binary, app.engine, choose)
             else FileTile("游戏文件位置", GAME, app.game, choose)
         }
     }
-}
-
-// v0.1.31/.32 emulate the Xbox pad with the same keys even when the mouse is captured.
-private val gameKeys = listOf(
-    "W / A / S / D" to "左摇杆 · 前 / 左 / 后 / 右移动",
-    "I / J / K / L" to "右摇杆 · 上 / 左 / 下 / 右转视角",
-    "Enter / Backspace" to "A / B · 通常用于确认 / 返回",
-    "X / Y" to "手柄 X / Y",
-    "↑ / ↓ / ← / →" to "十字方向键",
-    "Q / E" to "左 / 右肩键（LB / RB）",
-    "Z / C" to "左 / 右扳机（LT / RT）",
-    "F / H" to "按下左 / 右摇杆（LS / RS）",
-    "Esc / Tab" to "菜单键（Menu）/ 视图键（View）"
-)
-
-@Composable private fun GameControls(captureSelected: Boolean) {
-    var captured by remember(captureSelected) { mutableStateOf(captureSelected) }
-    var bindings = gameKeys
-    if (captured) bindings = listOf(
-        "鼠标移动 / 按键" to "由游戏处理（需游戏支持），不模拟手柄右摇杆",
-        "Alt + Tab" to "切换窗口并释放鼠标"
-    ) + bindings
-    Body("让游戏窗口保持在前台。账户提示要求按手柄 A 时，键盘按 Enter。")
-    Actions {
-        Action("键盘", { captured = false }, primary = !captured)
-        Action("鼠标捕获开启后", { captured = true }, primary = captured)
-    }
-    Tiles(bindings, 540.dp) { (keys, action) ->
-        Column(Modifier.fillMaxWidth().background(Mist, RoundedCornerShape(10.dp)).padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(keys, color = Accent, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-            Body(action, color = Ink)
-        }
-    }
-    Body("在游戏中：F1 打开转译器设置，F3 切换性能面板。")
-    if (captured) Body("游戏窗口在前台时光标隐藏并锁定。游戏不响应鼠标时，仍用 I / J / K / L 转动视角，其他键位不变。")
-    Body("F1 菜单：↑ / ↓ 选择，← / → 修改，Enter 执行，F1 或 Esc 关闭。")
 }
 
 @Composable private fun OptionMenu(opt:Option,selected:Choice,choices:List<Choice>,select:(Choice)->Unit) =
@@ -144,12 +101,12 @@ private val gameKeys = listOf(
 @Composable private fun ChoiceMenu(label:String,selected:Choice,choices:List<Choice>,select:(Choice)->Unit) {
     var expanded by remember { mutableStateOf(false) }
     Column(verticalArrangement=Arrangement.spacedBy(5.dp)) {
-        Text(label,color=Muted,fontSize=13.sp,fontWeight=FontWeight.Medium)
+        Text(label,color=Muted,fontSize=14.sp,fontWeight=FontWeight.Medium)
         Box {
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Paper)
                 .border(1.dp,Line,RoundedCornerShape(10.dp)).clickable(role=Role.DropdownList,onClickLabel="选择$label") { expanded=true }
                 .padding(horizontal=12.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically) {
-                Text(selected.label,Modifier.weight(1f),fontSize=14.sp,color=Ink);Symbol(Mark.CHEVRON,Modifier.size(15.dp))
+                Text(selected.label,Modifier.weight(1f),fontSize=15.sp,color=Ink);Symbol(Mark.CHEVRON,Modifier.size(15.dp))
             }
             DropdownMenu(expanded,{ expanded=false },containerColor=Paper) {
                 choices.forEach { value -> DropdownMenuItem(text={ Text(value.label,color=if(value==selected) Accent else Ink) },
@@ -189,22 +146,23 @@ private val gameKeys = listOf(
     }
     Tiles(listOf(true, false), 650.dp) { engine ->
         if (engine) Panel("转译器", Mark.CHIP) {
+            AdapterMenu(app)
             val localVersion = app.localVersions.firstOrNull { it.exe == app.engine }
             Body(listOfNotNull(localVersion?.let { "当前选用：${it.label}" }, app.releaseMessage).joinToString("\n"))
             val releases = app.versions
             val selected = app.release
             if (selected != null) {
                 val items = releases.map { v ->
-                    val installed = app.localVersions.any { it.matches(v.tag) }
-                    Choice(v.tag, v.tag + (if (v.prerelease) " · 预发布" else " · 正式版") + (if (installed) " · 已安装" else ""))
+                    val installed = app.localVersions.any { it.matches(v) }
+                    Choice(v.key, v.label + (if (installed) " · 已安装" else ""))
                 }
-                ChoiceMenu("下载版本", items.first { it.value == selected.tag }, items) { choice ->
-                    releases.firstOrNull { it.tag == choice.value }?.let(app::selectRelease)
+                ChoiceMenu("下载版本", items.first { it.value == selected.key }, items) { choice ->
+                    releases.firstOrNull { it.key == choice.value }?.let(app::selectRelease)
                 }
             }
             Actions {
                 Action("检查更新", app::discover, !app.lookup)
-                val local = app.localVersions.firstOrNull { selected != null && it.matches(selected.tag) }
+                val local = app.localVersions.firstOrNull { selected != null && it.matches(selected) }
                 when {
                     engineBusy -> Action("查看进度", app::showDownloadCenter)
                     local != null -> Action(if (app.engine == local.exe) "已选用" else "选用此版本",
@@ -241,13 +199,13 @@ private val gameKeys = listOf(
             Action("更改目录", app::changeDirectory, symbol = Mark.FOLDER)
             Action("恢复默认", app::resetDirectory)
         }
-        Body("仅影响新任务。启动器更新始终安装到当前运行目录。")
+        Body("仅影响新游戏任务及原始 ZIP。转译器始终安装到启动器目录的 engines。")
         ArchiveLocation(app, gameBusy)
     }
     Panel("启动器与转译器下载来源", Mark.DOWN) {
         val priority = app.downloadPriority
         OptionMenu(downloadPriorityOption, Choice(priority.key, priority.label), downloadPriorityOption.choices, app::setDownloadPriority)
-        Body("当前顺序：${priority.describe()}。仅对之后的检查和新任务生效。")
+        Body("每轮顺序：${priority.describe()}。两个来源都失败后再试一轮。转译器和启动器更新均不核对发布方的 SHA-256。")
     }
     Panel("P2P 下载限速", Mark.SLIDERS) {
         var text by remember(app.downloadMiB) { mutableStateOf(app.downloadMiB.toString()) }
@@ -281,31 +239,39 @@ private val gameKeys = listOf(
         }, symbol = Mark.FOLDER)
     }
 }
-private data class Place(val name:String,val description:String,val icon:Mark,val open:()->Unit)
 @Composable internal fun DataPage(app:LauncherState) {
-    Hero("03   /   STORAGE", "数据管理", "直接在文件资源管理器中打开目录，不移动、不清理存档。")
-    val places=listOf(Place("游戏存档","当前游戏的 storage 文件夹；首次运行前打开数据根目录。",Mark.BOX,app::openSaves),
-        Place("DLSS 组件","Streamline 与 NGX 的 x64 DLL 下载位置。",Mark.CHIP,app::openDlss),
-        Place("运行日志","查看最近一次 play 的运行记录，排查启动问题。",Mark.LOG,app::openLogs),
-        Place("游戏本体","已导入或安装的游戏入口所在目录。",Mark.FOLDER,app::openGame))
-    Tiles(places) { p -> Panel(p.name,p.icon) { Body(p.description,Modifier.heightIn(min=44.dp));Action("打开目录",p.open,symbol=Mark.FOLDER) } }
-}
-@Composable internal fun AboutPage(app:LauncherState,donate:(String)->Unit) {
-    fun external(action:()->Unit) { try { action() } catch(e:Exception) { app.dialogs.message(e.message ?: e.toString()) } }
-    fun link(url:String)=external { Desktop.getDesktop().browse(URI(url)) }
-    Hero("04   /   PROJECT", "关于 VIctory", "为 VIctory-AISpeede 打造的 Windows 桌面启动器。")
-    Body("启动器版本  ·  v${LauncherUpdates.current}")
-    Panel("项目与作者",Mark.INFO) {
-        Text("原作者  ·  $ORIGINAL_AUTHOR",color=Ink,fontSize=18.sp,fontWeight=FontWeight.SemiBold)
-        SelectionContainer { Body(REPOSITORY+"\nhttps://space.bilibili.com/76477241") }
-        Actions { Action("GitHub 项目",{link(REPOSITORY)},symbol=Mark.LINK); Action("哔哩哔哩主页",{link("https://space.bilibili.com/76477241")},symbol=Mark.LINK) }
+    LaunchedEffect(app) { app.refreshData() }
+    Panel("统一存档", Mark.FOLDER, app.profileId) {
+        SelectionContainer { Body(app.store.current.toString(), color = Ink) }
+        Body("最近备份 · ${app.lastBackup}。只共享 saves 和 storage。删除启动器目录会同时删除进度和备份，请先导出。")
+        Actions {
+            Action("打开存档", app::openSaves, symbol = Mark.FOLDER)
+            Action("立即备份", app::backup)
+            Action("恢复备份", { app.importProgress(true) })
+            Action("导入存档", { app.importProgress(false) })
+            Action("导出存档", app::exportProgress, primary = true)
+        }
+        Body("在 Darner 菜单里请选择对应档案。其他档案独立保存，LarpCity 下次启动时接入这里选择的进度。")
+        Actions {
+            Action("主档案", { app.changeProfile(true) }, app.profileId != "main")
+            Action("选择 Darner 档案", { app.changeProfile(false) })
+        }
     }
-    Panel("支持开发",Mark.HEART) {
-        Body("可通过下方收款码支持原作者。捐赠完全自愿，不影响任何功能。")
-        Actions { Action("支付宝收款码",{donate("zfb.jpg")});Action("微信收款码",{donate("wx.png")}) }
-    }
-    Panel("开源许可",Mark.SHIELD,"GPL-3.0-only") {
-        Body("Copyright © $ORIGINAL_AUTHOR。分发和二次开发须保留原作者署名及版权声明，修改版须注明修改。第三方组件按各自许可证分发；收款码不在代码的 GPL 授权范围内。")
-        Actions { Action("GPLv3 全文",{external { Desktop.getDesktop().open(installDir.resolve("LICENSE").toFile()) }});Action("第三方声明",{external { app.dialogs.openFolder(installDir.resolve("third-party-notices")) }}) }
+    Panel("版本缓存", Mark.CHIP) {
+        Body("各安装单独生成缓存。清理后首次启动可能需要重新编译着色器。")
+        app.caches.forEach { info ->
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Body("${info.engine.build.adapter} · ${info.engine.label}    ${info.size}", color = Ink)
+                    SelectionContainer { Body(info.path.toString()) }
+                }
+                Action("清理", { app.clearCache(info) }, info.bytes > 0)
+            }
+        }
+        Actions {
+            Action("刷新占用", app::refreshData)
+            Action("游戏目录", app::openGame)
+            Action("${app.adapter.title} 日志", app::openLogs)
+        }
     }
 }

@@ -18,7 +18,7 @@ The import audit runs MSVC `dumpbin /dependents` on **all** 22 EE/Qt PE files in
 
 ## Clean staging and tests
 
-Set `src/main/resources/launcher-version.txt` before a new release. Gradle, both packagers, and About use this version. To make a new portable release visible to the in-app updater, publish a stable GitHub release tagged `v<version>` with `VIctoryLauncher-v<version>-windows-x64.zip` and a GitHub-reported SHA-256 digest. The archive has the single `VIctoryLauncher/` root and its `app/launcher.jar` must embed the matching version. Do not include `launcher.properties` or per-user state.
+Set `src/main/resources/launcher-version.txt` before a new release. Gradle, both packagers, and the download page use this version. To make a new portable release visible to the in-app updater, publish a stable GitHub release tagged `v<version>` with `VIctoryLauncher-v<version>-windows-x64.zip` and a GitHub-reported SHA-256 digest. The archive has the single `VIctoryLauncher/` root and its `app/launcher.jar` must embed the matching version. Do not include `launcher.properties` or per-user state.
 
 From the source root (no account, publish, application or network access during packaging):
 

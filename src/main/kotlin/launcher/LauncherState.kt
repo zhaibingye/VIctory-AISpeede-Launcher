@@ -12,8 +12,8 @@ import java.nio.file.Path
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
-internal enum class Section { HOME, DOWNLOADS, DATA, ABOUT }
-internal enum class LaunchTab(val title: String) { START("启动"), GRAPHICS("画面设置"), KEYS("按键教程") }
+internal enum class Section { HOME, DOWNLOADS, DATA, ABOUT, DONATE }
+internal enum class LaunchTab(val title: String) { START("启动"), GUIDE("新手指南"), KEYS("按键教程") }
 internal enum class DownloadTab(val title: String) { LIST("下载列表"), PROGRESS("下载进度"), SETTINGS("下载设置") }
 
 /** All callbacks are on the EDT. A successful drain stays sealed through the translator handshake and exit.
@@ -91,22 +91,14 @@ internal class LauncherState(val lib: Library, val dialogs: HostDialogs, val onE
     private var started = false
     private var exiting = false
     private var finishing = false
-    private var probeRevision = 0
+    private var lookupRevision = 0
     private var engineSelection = 0L
     private var gameSelection = 0L
-    private var locatingSaves = false
-    @Volatile private var playChild: ProcessHandle? = null
-
-    // The play monitor never owns the game process. A requested shader scan is tracked separately
-    // and can stop its own child without touching a running game.
-    private class Play(val exe: Path, val args: List<String>, val sr: Boolean, val fg: Boolean, val shaderArgs: List<String>?) {
+    private class Play(val adapter: TranslatorAdapter, val exe: Path, val game: Path, val entry: Choice, val store: ProgressStore) {
         @Volatile var detach = false
-        @Volatile var helper: Process? = null
     }
     private var play: Play? = null
-    var canCancelPrecompile by mutableStateOf(false)
-        private set
-    private class Preparation(val target: Path, val plan: LaunchFilePlan, val mode: LaunchMode, var askedForRelease: Boolean) {
+    private class Preparation(val target: Path, val plan: LaunchFilePlan, var askedForRelease: Boolean) {
         var checked = false
         var confirming = false
         var queued = false
@@ -124,6 +116,7 @@ internal class LauncherState(val lib: Library, val dialogs: HostDialogs, val onE
     }
     var seedingExpanded by mutableStateOf(false)
     var launchTab by mutableStateOf(LaunchTab.START)
+    val guides by lazy { GuideReader(adapter) }
     var downloadTab by mutableStateOf(DownloadTab.LIST)
     var downloadMiB by mutableStateOf(lib.get("downloadMiB").toIntOrNull()?.takeIf { it in 0..2047 } ?: 0)
         private set
@@ -155,7 +148,7 @@ internal class LauncherState(val lib: Library, val dialogs: HostDialogs, val onE
         private set
     var release by mutableStateOf<Release?>(null)
         private set
-    var releaseMessage by mutableStateOf("正在读取 GitHub 发布信息（含预发布）……")
+    var releaseMessage by mutableStateOf("正在读取 GitHub 正式版本……")
         private set
     var releaseLookupFailed by mutableStateOf(false)
         private set
@@ -166,8 +159,6 @@ internal class LauncherState(val lib: Library, val dialogs: HostDialogs, val onE
         !downloads.closing && !downloads.occupied(DownloadKind.LAUNCHER)
     val canInstallLauncherUpdate get() = launcherUpdate is LauncherUpdateStatus.Available && canCheckLauncherUpdate
 
-    var gpu by mutableStateOf<GpuReport?>(null)
-        private set
     var logs by mutableStateOf("")
         private set
     var destination by mutableStateOf(lib.destination)
@@ -176,25 +167,21 @@ internal class LauncherState(val lib: Library, val dialogs: HostDialogs, val onE
         private set
     var game by mutableStateOf(lib.game)
         private set
-    private var choices by mutableStateOf(options.associateWith { it.selected(lib) })
-    private val savedFrame get() = FrameGeneration.from(choices.getValue(fg))
-    private val frameGeneration get() = savedFrame.effective(gpu)
-    val graphicsHint: String get() = buildList {
-        val report = gpu
-        add(if (report == null) "正在检测设备，暂不提供手选插帧后端。"
-            else Graphics.review(report, selected(sr).value, frameGeneration.backend ?: "default")
-                ?: report.issue ?: "图形功能是否可用，由转译器在实际设备上确认。")
-        val device = report?.frameGenerationGpu
-        if (device?.nvCandidate(true) == true) {
-            if (device.hags == "off") add("DLSS 插帧需要开启 Windows 的硬件加速 GPU 调度；重启启动器后可更新选项。")
-            else if (device.maxDlssFrameGeneration > 2) add("DLSS 的 2–6× 为请求倍率，实际倍率由驱动和转译器确认。")
-        }
-        if (report != null && savedFrame != frameGeneration) {
-            add("已保存的「${savedFrame.label}」不适用于本次检测的设备，改为跟随转译器，不覆盖 F1 设置。")
-        }
-    }.joinToString("\n")
-
-    private val interactive get() = !disposed && !finishing && !gate.sealed
+    var adapter by mutableStateOf(lib.adapter)
+        private set
+    var entry by mutableStateOf(larpEntry.selected(lib))
+        private set
+    var profileId by mutableStateOf(lib.get("profile").ifBlank { "main" })
+        private set
+    val store get() = ProgressStore(dataDir, profileId)
+    var lastBackup by mutableStateOf("暂无备份")
+        private set
+    private val cache = EngineCache(dataDir, engineRoot)
+    var caches by mutableStateOf(emptyList<CacheInfo>())
+        private set
+    private var engineTask: Pair<Release,Long>? = null
+    private var managing by mutableStateOf(false)
+    private val interactive get() = !disposed && !finishing && !gate.sealed && !managing
     private fun ui(action: () -> Unit) {
         if (!EventQueue.isDispatchThread()) { EventQueue.invokeLater { ui(action) }; return }
         if (!disposed) try { action() } catch (e: Exception) { reportFailure("操作", e) }
@@ -218,7 +205,7 @@ internal class LauncherState(val lib: Library, val dialogs: HostDialogs, val onE
         if (!started) {
             started = true
             gate.startup(::downloaderSweepFailed)
-            discover(); beginProbe(); refreshEngines()
+            discover(); refreshEngines(); refreshData()
         }
     }
     private val sweepNotice = "正在核查独立 qBittorrent。核查结束后请重试。"
@@ -242,10 +229,9 @@ internal class LauncherState(val lib: Library, val dialogs: HostDialogs, val onE
     private fun handoffStatus(text: String) { busy = text; status = text }
 
     fun requestClose() = ui {
-        if (exiting || finishing) return@ui
+        if (exiting || finishing || managing) return@ui
         val launching = play
         val question = when {
-            canCancelPrecompile -> "退出会取消尚未完成的预编译和后续启动，不清理已写入的缓存，也不会关闭已启动的游戏。是否退出？"
             launching != null -> "退出启动器？已启动的转译器不会被终止；若尚未启动，将取消启动。"
             downloads.hasWorking || seeds.working -> "退出时将暂停下载和做种，并等待清理、安装收尾和外部任务结束。若有操作失败，将记录原因并保留剩余文件。是否退出？"
             preparation != null -> "退出将取消本次自动启动。是否退出？"
@@ -260,14 +246,12 @@ internal class LauncherState(val lib: Library, val dialogs: HostDialogs, val onE
 
     private fun beginExit() {
         exiting = true
-        canCancelPrecompile = false
         clearPreparation()
         handoffStatus("正在安全退出并保存传输进度……")
         val p = play
         if (p != null) {
             // Already sealed: use the outstanding drain/sweep/prepare/play callback; never launch a second barrier.
             p.detach = true
-            p.helper?.let { monitor -> workers.execute { monitor.destroy() } }
         } else beginHandoff()
     }
 
@@ -290,54 +274,31 @@ internal class LauncherState(val lib: Library, val dialogs: HostDialogs, val onE
     private fun abortHandoff(what: String, e: Throwable) {
         play = null; exiting = false; busy = null; replacement = null
         gate.reopen() // if the sweep failed, no restore/producer until a new successful verification
-        beginProbe()
         reportFailure(what, e)
     }
+
+    private fun confirmOnUi(text: String): Boolean {
+        var answer = false
+        EventQueue.invokeAndWait { if (!exiting) answer = dialogs.confirm(text, "确认操作") }
+        return answer
+    }
+
     private fun runPlay(p: Play) {
-        val shaders = p.shaderArgs
-        if (shaders == null) {
-            launchGameWindow(p)
-            return
-        }
-        canCancelPrecompile = true
-        handoffStatus("正在预编译着色器，结束后启动游戏。可在任务记录中查看输出。")
-        log("预编译着色器：${shaders[1]}")
-        background({ Translator.precompileShaders(p.exe, shaders, { p.detach }, ::log) }) { result ->
-            canCancelPrecompile = false
-            val error = result.exceptionOrNull()
-            when {
-                exiting -> finishPlayExit()
-                p.detach -> {
-                    play = null; busy = null
-                    gate.reopen()
-                    status = "已取消本次预编译和启动；未清理着色器缓存。"
-                }
-                error != null -> abortHandoff("预编译着色器", error)
-                else -> {
-                    log("预编译命令已结束，继续启动游戏。")
-                    launchGameWindow(p)
-                }
-            }
-        }
-    }
-
-    fun cancelPrecompile() = ui {
-        if (canCancelPrecompile && !exiting) {
-            canCancelPrecompile = false
-            checkNotNull(play).detach = true
-            handoffStatus("正在停止预编译，并取消本次游戏启动……")
-        }
-    }
-
-    private fun launchGameWindow(p: Play) {
-        handoffStatus("等待游戏窗口（请留意转译器控制台提示）……")
+        handoffStatus("正在核对存档并备份，随后等待游戏窗口。请留意官方控制台。")
         background({
-            if (!p.detach) Translator.checkDlss(p.exe, p.sr, p.fg, ::log)
-            if (!p.detach) runEngine(p.exe, p.args, p)
+            val plan = GameLock.use(dataDir) {
+                val selected = planLaunch(p.adapter, p.exe, p.game, p.entry, confirmChange = ::confirmOnUi)
+                cache.register(selected)
+                p.store.bind(selected, ::confirmOnUi)
+                selected
+            }
+            if (!p.detach) runEngine(plan, p)
         }) { result ->
             val error = result.exceptionOrNull()
-            if (!exiting && error != null) abortHandoff("启动游戏", error)
-            else finishPlayExit()
+            if (!exiting && error != null) {
+                abortHandoff("启动游戏", error)
+                refreshData()
+            } else finishPlayExit()
         }
     }
 
@@ -347,7 +308,7 @@ internal class LauncherState(val lib: Library, val dialogs: HostDialogs, val onE
     }
     private fun finishSealed() {
         check(gate.sealed && !downloads.hasWorking && !seeds.working)
-        finishing = true; handoffStatus("正在结束版本检查和设备查询……")
+        finishing = true; handoffStatus("正在结束版本检查……")
         seeds.dispose(); downloads.dispose()
         // No irreversible job/monitor/sweep is using this pool now. Bound network/probe timeouts permit drain.
         workers.shutdownNow()
@@ -381,10 +342,10 @@ internal class LauncherState(val lib: Library, val dialogs: HostDialogs, val onE
 
     fun refreshEngines() = command {
         val revision = ++scanRevision
-        val roots = listOf(installDir, destination)
-        val selected = engine
+        val type = adapter
+        val imports = lib.imports
         scanning = true
-        background({ localEngines(roots, selected) }) { result ->
+        background({ localEngines(type, imports) }) { result ->
             if (revision != scanRevision) return@background
             scanning = false
             localVersions = result.getOrElse { log("扫描转译器失败：${it.message}"); emptyList() }
@@ -397,31 +358,65 @@ internal class LauncherState(val lib: Library, val dialogs: HostDialogs, val onE
         selectInstalledEngine(entry.exe)
     }
 
+    fun selectAdapter(type: TranslatorAdapter) = command {
+        if (adapter == type) return@command
+        cancelPreparation()
+        engineSelection++
+        lib.set("translator", type.id)
+        adapter = type
+        guides.follow(type)
+        localVersions = emptyList()
+        refreshPaths()
+        lookup = false
+        discover()
+        status = "已切换到 ${adapter.title}。"
+    }
+
     fun selectRelease(version: Release) = command {
-        if (!lookup && versions.any { it === version }) release = version
+        if (!lookup && versions.any { it === version } && version != release) {
+            cancelPreparation()
+            engineSelection++
+            lib.set("${adapter.id}.variant", requireNotNull(version.build).variant)
+            release = version
+        }
     }
 
-    fun selected(opt: Option): Choice = if (opt == fg) frameGeneration.choice else choices.getValue(opt)
-    fun availableChoices(opt: Option): List<Choice> =
-        if (opt == fg) FrameGeneration.entries.filter { it.available(gpu, savedFrame) }.map { it.choice } else opt.choices
-
-    fun setOption(opt: Option, choice: Choice) = command {
-        if (choice !in availableChoices(opt)) return@command
-        lib.set(opt.key, choice.value); choices = choices + (opt to opt.selected(lib))
+    fun selectEntry(choice: Choice) = command {
+        if (choice !in larpEntry.choices || choice == entry) return@command
+        cancelPreparation()
+        lib.set(larpEntry.key, choice.value)
+        entry = choice
     }
+
     fun choose(engine: Boolean) = command {
         cancelPreparation()
-        val name = if (engine) ENGINE else GAME
+        val name = if (engine) adapter.binary else GAME
         val current = (if (engine) lib.engine else lib.game)?.parent ?: lib.destination
         val path = dialogs.select(current, "选择 $name 或它的所在目录", false) ?: return@command
         if (!interactive) return@command
+        if (engine) {
+            val original = resolveImport(adapter, path)
+            if (adapter == LarpAdapter && !original.managedBy(engineRoot) &&
+                !dialogs.confirm("将完整包的程序和脚本复制到 $engineRoot。原包保持不动，游戏、存档与缓存不随包复制。请只导入可信的官方包。","导入 LarpCity")) return@command
+            val source = if (adapter == LarpAdapter) original.folder.resolve("data/$TITLE_ID")
+                else local.resolve("darner/data/$TITLE_ID")
+            val copyProgress = !original.managedBy(engineRoot) && Files.isDirectory(source.resolve("saves")) &&
+                dialogs.confirm("发现原有存档：$source\n是否查看并导入？之后也可在数据管理中单独导入。", "发现已有进度")
+            engineSelection++
+            manage("正在导入转译器", {
+                val copy = importEngine(original)
+                if (copyProgress) store.importPair(source, false, ::confirmOnUi)
+                copy
+            }) { selectInstalledEngine(it.exe) }
+            return@command
+        }
         val exe = if (Files.isDirectory(path)) path.resolve(name) else path
-        if (!engine && Files.isDirectory(path) && !executable(exe, GAME)) {
+        if (Files.isDirectory(path) && !executable(exe, GAME)) {
             checkProgramDirectory(path)
             if (!dialogs.confirm("该目录还没有 $GAME。将其设为游戏主程序的解压位置？\n$path", "选择游戏本体目录") || !interactive) return@command
         } else require(executable(exe, name)) { "此位置没有有效的 $name。请打开包含该文件的目录。" }
-        lib.set(if (engine) "engine" else "game", exe.toString()); refreshPaths()
-        if (engine) engineSelection++ else gameSelection++
+        lib.set("game", exe.toString()); refreshPaths()
+        gameSelection++
         status = if (lib.ready) "文件已就绪。" else "已保存选择。缺失文件可在启动时补齐。"
     }
     fun changeDirectory() = command {
@@ -440,15 +435,19 @@ internal class LauncherState(val lib: Library, val dialogs: HostDialogs, val onE
     fun discover() = command {
         if (lookup) return@command
         val priority = downloadPriority.resolved()
+        val revision = ++lookupRevision
+        val repo = adapter
         lookup = true; release = null; versions = emptyList(); releaseLookupFailed = false
-        releaseMessage = "正在检查正式版与预发布版本……"
-        background({ Releases.history(::log, CloudReleaseSource.official, priority) }) { result ->
+        releaseMessage = "正在检查正式版本……"
+        background({ Releases.history(repo, ::log, priority) }) { result ->
+            if (revision != lookupRevision) return@background
             lookup = false
             versions = result.getOrDefault(emptyList())
-            release = versions.firstOrNull()
+            val variant = lib.get("${repo.id}.variant")
+            release = versions.firstOrNull { it.build?.variant == variant } ?: versions.firstOrNull()
             releaseLookupFailed = result.isFailure
             releaseMessage = result.fold(
-                { if (it.first().fromCloud) "备用网盘仅提供最新版：${it.first().tag}" else "最新版本：${it.first().tag}" },
+                { "最新版本：${it.first().tag}" },
                 { "版本检查失败：${it.message}\n可重试或在启动页选择本地转译器。" })
             schedulePreparation()
         }
@@ -457,12 +456,10 @@ internal class LauncherState(val lib: Library, val dialogs: HostDialogs, val onE
         if (!canCheckLauncherUpdate) return@command
         launcherUpdate = LauncherUpdateStatus.Checking
         val priority = downloadPriority.resolved()
-        background({ LauncherUpdates.check(installDir, cloud = CloudReleaseSource.official, priority = priority) }) { result ->
-            val found = result.getOrElse { error ->
+        background({ LauncherUpdates.check(installDir, priority = priority) }) { result ->
+            launcherUpdate = result.getOrElse { error ->
                 LauncherUpdateStatus.Failed((error.localizedMessage ?: error).toString()).also { log(it.message) }
             }
-            launcherUpdate = if (found is LauncherUpdateStatus.Available && found.candidate.fromCloud)
-                LauncherUpdateStatus.Failed("网盘发现 v${found.candidate.version}，但未提供 SHA-256，无法自动覆盖。可手动下载") else found
         }
     }
 
@@ -472,12 +469,10 @@ internal class LauncherState(val lib: Library, val dialogs: HostDialogs, val onE
         val update = offer.candidate
         val target = offer.target
         val priority = downloadPriority.resolved()
-        val downloadOrder = routeNotice(priority, update.fromCloud)
-        val proxyNotice = if (update.proxyChecksum) "\nGitHub 下载的 SHA-256 来自 gh-proxy.com，不能独立确认发布者。" else ""
-        if (!dialogs.confirm("下载启动器 v${update.version}？\n\n$downloadOrder 所有来源均核对 SHA-256。$proxyNotice\n下载完成后再次确认，才会在当前目录覆盖更新：\n$target", "下载启动器更新")) return@command
+        if (!dialogs.confirm("下载启动器 v${update.version}？\n\n${routeNotice(priority)}\n下载完成后再次确认，才会在当前目录覆盖更新：\n$target", "下载启动器更新")) return@command
         if (!interactive || launcherUpdate !== offer || !canInstallLauncherUpdate) return@command
         val image = LauncherUpdateImage(update)
-        val job = image.transfer(installDir, cloud = CloudReleaseSource.official, priority = priority)
+        val job = image.transfer(installDir, priority = priority)
         if (downloads.start(DownloadKind.LAUNCHER, "启动器更新 · v${update.version}", target.toString(), job) { exe ->
             val ready = LauncherUpdateStatus.Ready(update.version, exe, image.manifestHash)
             launcherUpdate = ready
@@ -496,51 +491,48 @@ internal class LauncherState(val lib: Library, val dialogs: HostDialogs, val onE
         }
     }
 
-    fun openManualDownload() = command { Desktop.getDesktop().browse(URI(MANUAL_DOWNLOAD_URL)) }
-
-    private fun beginProbe() {
-        val revision = ++probeRevision
-        gpu = null
-        if (!interactive) return
-        background({ Graphics.detect(toolsDir) }) { result ->
-            if (revision != probeRevision) return@background
-            gpu = result.getOrThrow()
-        }
+    fun openReleasePage(launcher: Boolean) = command {
+        val repo = if (launcher) LAUNCHER_REPOSITORY else "https://github.com/${adapter.repo}"
+        Desktop.getDesktop().browse(URI("$repo/releases"))
     }
 
     fun installEngine() = command {
         val version = release ?: return@command
-        val dest = lib.destination; val selection = engineSelection
+        val dest = engineRoot; val selection = engineSelection
         val priority = downloadPriority.resolved()
         if (downloads.occupied(DownloadKind.ENGINE) || !dialogs.confirm(
-            "下载并校验 ${version.name}？\n安装父目录：$dest\n不同版本分开保存，不改写旧版。\n\n" +
+            "下载并安装 ${version.name}？\n安装父目录：$dest\n不同版本分开保存，不改写旧版。\n\n" +
             releaseDownloadNotice(version, priority),
             "确认转译器下载")) return@command
-        if (!interactive || version !== release || dest != lib.destination) return@command
-        if (startEngineDownload(version, dest, priority, selection)) showDownloadCenter()
+        if (!interactive || version !== release || selection != engineSelection) return@command
+        if (startEngineDownload(version, priority, selection)) showDownloadCenter()
     }
 
-    private fun routeNotice(priority: DownloadPriority, cloudOnly: Boolean) =
-        if (cloudOnly) "本版本从备用网盘发现，只从原备用网盘下载，失败后再试一次。"
-        else "每轮按「${priority.describe()}」下载同一版本；全部失败后再跑一轮。"
+    private fun routeNotice(priority: DownloadPriority) =
+        "每轮按「${priority.describe()}」下载同一版本，最多 $RELEASE_ROUNDS 轮。\n不核对发布方的 SHA-256，请确认你信任下载来源。"
 
     private fun releaseDownloadNotice(version: Release, priority: DownloadPriority) =
-        routeNotice(priority, version.fromCloud) +
-            (if (version.fromCloud) "网盘不查 SHA-256，仍检查长度和 ZIP。"
-             else "优先使用官方 SHA-256，无法取得时可用代理校验值；网盘不查 SHA-256，仍检查长度和 ZIP。")
+        "${version.label}\n${routeNotice(priority)}"
 
-    private fun startEngineDownload(version: Release, dest: Path, priority: DownloadPriority, selection: Long = engineSelection): Boolean =
-        downloads.start(DownloadKind.ENGINE, "安装转译器 · ${version.tag}", dest.toString(), Releases.transfer(version, dest, priority)) { exe ->
-            log("转译器已校验并安装：$exe")
+    private fun startEngineDownload(version: Release, priority: DownloadPriority, selection: Long = engineSelection): Boolean {
+        require(version.build?.adapter == adapter)
+        return downloads.start(DownloadKind.ENGINE, "安装 ${version.label}", engineRoot.toString(),
+            Releases.transfer(version, engineRoot, priority)) { exe ->
+            log("转译器已安装：$exe")
             if (interactive) {
-                status = "转译器 ${version.tag} 已安装。"
-                if (engineSelection == selection) selectInstalledEngine(exe) else refreshEngines()
+                status = "${version.label} 已安装。"
+                if (engineSelection == selection && version.build?.adapter == adapter) selectInstalledEngine(exe)
+                else refreshEngines()
             }
-        }
+        }.also { if (it) engineTask = version to selection }
+    }
 
     private fun selectInstalledEngine(exe: Path) {
-        require(executable(exe, ENGINE)) { "找不到已安装的转译器：$exe" }
-        lib.set("engine", exe.toString()); refreshPaths(); engineSelection++
+        val selected = adapter.inspect(exe)
+        require(adapter != LarpAdapter || selected.managedBy(engineRoot))
+        lib.select(exe)
+        refreshPaths()
+        engineSelection++
     }
     private fun completedEngine(exe: Path) =
         downloads.rows.any { it.kind == DownloadKind.ENGINE && it.phase == DownloadPhase.DONE && it.installedPath == exe }
@@ -548,7 +540,9 @@ internal class LauncherState(val lib: Library, val dialogs: HostDialogs, val onE
     fun useCompletedEngine(exe: Path) = command {
         if (!completedEngine(exe)) return@command
         cancelPreparation()
-        if (engine != exe || !executable(exe, ENGINE)) selectInstalledEngine(exe)
+        val type = adapters.single { executable(exe, it.binary) }
+        selectAdapter(type)
+        selectInstalledEngine(exe)
         launchTab = LaunchTab.START; page = Section.HOME
     }
     fun openCompletedEngine(exe: Path) = command {
@@ -694,15 +688,14 @@ internal class LauncherState(val lib: Library, val dialogs: HostDialogs, val onE
         status = "已保存 P2P 下载限速，对新任务生效。"
     }
 
-    private fun launchFiles() = LaunchFiles(lib.engine?.takeIf { executable(it, ENGINE) }, lib.game?.takeIf { executable(it, GAME) })
+    private fun launchFiles() = LaunchFiles(lib.engine?.takeIf { executable(it, adapter.binary) }, lib.game?.takeIf { executable(it, GAME) })
 
-    fun launch() = startLaunch(LaunchMode.DIRECT)
-    fun launchWithPrecompile() = startLaunch(LaunchMode.PRECOMPILE)
-
-    private fun startLaunch(mode: LaunchMode) = command {
+    fun launch() = command {
         if (!canLaunch) return@command
-        check(playChild?.isAlive != true) { "上一次启动的进程仍在运行，请查看它的窗口，不要重复启动。" }
-        if (!executable(engine, ENGINE) && localVersions.isNotEmpty()) {
+        if (!executable(engine, adapter.binary) && downloads.occupied(DownloadKind.ENGINE)) {
+            check(engineTask == (release to engineSelection)) { "已有其他转译器版本的下载，请先完成下载并选择需要的版本。" }
+        }
+        if (!executable(engine, adapter.binary) && localVersions.isNotEmpty()) {
             val local = localVersions.first()
             if (dialogs.confirm("发现本地转译器 ${local.label}：\n${local.exe}\n是否选用此版本并继续启动？", "选用本地转译器")) {
                 if (!canLaunch || local !in localVersions) return@command
@@ -714,7 +707,7 @@ internal class LauncherState(val lib: Library, val dialogs: HostDialogs, val onE
             }
         }
         val files = launchFiles()
-        val p = Preparation(lib.destination, LaunchFilePlan(files), mode, askedForRelease = lookup)
+        val p = Preparation(lib.destination, LaunchFilePlan(files), askedForRelease = lookup)
         preparation = p
         preparing(p) { checkLaunchRuntime(p, finalCheck = files.missing.isEmpty()) }
     }
@@ -744,7 +737,7 @@ internal class LauncherState(val lib: Library, val dialogs: HostDialogs, val onE
                 result.getOrThrow().issue?.let { error(it) }
                 if (finalCheck) {
                     check(files == launchFiles() && !p.plan.original.replacedIn(files)) { "文件已变更，请核对后再启动。" }
-                    checkManualGraphics(p, files)
+                    finishPreparation(files)
                 } else {
                     p.checked = true
                     schedulePreparation()
@@ -753,26 +746,6 @@ internal class LauncherState(val lib: Library, val dialogs: HostDialogs, val onE
         }
     }
 
-    /** Following the translator does not depend on the GPU probe. Only check optional hand-selected features. */
-    private fun checkManualGraphics(p: Preparation, files: LaunchFiles) {
-        if (!Graphics.needsOptionReview(selected(sr).value, savedFrame.backend ?: "default")) {
-            finishPreparation(p, files, gpu)
-            return
-        }
-        preparingMessage = "正在检查手选的超分和插帧设置……"
-        val revision = ++probeRevision
-        background({ Graphics.detect(toolsDir) }) { result ->
-            preparing(p) {
-                check(files == launchFiles()) { "文件已变更，请核对后再启动。" }
-                val report = result.getOrThrow()
-                if (revision == probeRevision) gpu = report
-                finishPreparation(p, files, report)
-            }
-        }
-    }
-
-    // DownloadCenter publishes during start/apply/finish. Continue only on the next EDT turn,
-    // not from a slot callback (which can still be in FINALIZING).
     private fun schedulePreparation() {
         val p = preparation?.takeIf { it.checked && !it.confirming && !it.queued } ?: return
         p.queued = true
@@ -790,7 +763,7 @@ internal class LauncherState(val lib: Library, val dialogs: HostDialogs, val onE
             is LaunchFileStep.Blocked -> error(step.message)
             is LaunchFileStep.Pending -> {
                 if (step.start.isEmpty()) {
-                    preparingMessage = "请等待${launchFileNames(files.missing)}下载和安装完成，随后自动${p.mode.afterFiles}。"
+                    preparingMessage = "请等待${launchFileNames(files.missing)}下载和安装完成，随后自动启动游戏。"
                 } else queueMissingFiles(p, step.start, files.missing)
             }
         }
@@ -820,9 +793,11 @@ internal class LauncherState(val lib: Library, val dialogs: HostDialogs, val onE
         val priority = downloadPriority.resolved()
         val message = buildString {
             val names = launchFileNames(start, programOnly = dir != null)
-            append("需要下载${names}到：\n${p.target}\n\n")
+            appendLine("需要下载${names}。")
+            if (gameNeeded) appendLine("游戏目录：${dir ?: p.target}")
+            if (engineNeeded) appendLine("转译器目录：$engineRoot")
             if (dir != null) appendLine("主程序 ZIP 将保留并自动解压到：$dir")
-            appendLine("已有文件不会被覆盖。请保持启动器打开；${launchFileNames(allMissing, programOnly = dir != null)}全部安装完成后将自动${p.mode.afterFiles}。")
+            appendLine("已有文件不会被覆盖。请保持启动器打开；${launchFileNames(allMissing, programOnly = dir != null)}全部安装完成后将自动启动游戏。")
             if (version != null) appendLine("\n转译器：${version.tag} · ${version.name}\n${releaseDownloadNotice(version, priority)}")
             if (gameNeeded) appendLine("\n${gameDownloadNotice(limit)}")
         }
@@ -838,7 +813,7 @@ internal class LauncherState(val lib: Library, val dialogs: HostDialogs, val onE
         }
         for (kind in start) {
             val started = when (kind) {
-                DownloadKind.ENGINE -> startEngineDownload(checkNotNull(version), p.target, priority)
+                DownloadKind.ENGINE -> startEngineDownload(checkNotNull(version), priority)
                 DownloadKind.GAME -> startGameDownload(p.target, limit, offerSeedPlan = false,
                     requested = if (dir == null) SeedPart.entries.toSet() else setOf(SeedPart.ARCHIVE), dir = dir)
                 else -> error("Unexpected launch download")
@@ -846,58 +821,111 @@ internal class LauncherState(val lib: Library, val dialogs: HostDialogs, val onE
             check(started) { "未能创建${launchFileNames(setOf(kind))}任务，请查看下载中心。" }
             p.plan.watch(kind)
         }
-        preparingMessage = "请等待${launchFileNames(launchFiles().missing)}下载和安装完成，随后自动${p.mode.afterFiles}。"
+        preparingMessage = "请等待${launchFileNames(launchFiles().missing)}下载和安装完成，随后自动启动游戏。"
         showDownloadCenter()
         schedulePreparation()
     }
 
-    private fun finishPreparation(p: Preparation, files: LaunchFiles, report: GpuReport?) {
-        check(!downloads.hasExternalWorking && playChild?.isAlive != true) { "已有外部任务或游戏正在运行。" }
-        val exe = checkNotNull(files.engine) { "未找到转译器，请重新选择。" }
-        val gameExe = checkNotNull(files.game) { "未找到游戏入口，请重新选择。" }
-        val frame = savedFrame.effective(report)
-        val srMode = selected(sr).value
-        Graphics.review(report, srMode, frame.backend ?: "default")?.let { error(it) }
-        val shaders = p.mode.shaderArguments(gameExe)
-        if (shaders != null) { launchTab = LaunchTab.START; page = Section.HOME }
-        play = Play(exe, playArguments(gameExe, frame, ::selected), srMode == "dlss", frame.backend == "dlss", shaders)
+    private fun finishPreparation(files: LaunchFiles) {
+        check(!downloads.hasExternalWorking) { "已有外部任务正在运行。" }
+        play = Play(adapter, checkNotNull(files.engine), checkNotNull(files.game), entry, store)
         clearPreparation()
-        handoffStatus("启动前正在暂停传输并确认独立下载器已退出……"); beginHandoff()
+        handoffStatus("启动前正在暂停传输并确认独立下载器已退出……")
+        beginHandoff()
     }
 
-    private fun runEngine(exe: Path, args: List<String>, play: Play) {
-        val process = ProcessBuilder(listOf(toolsDir.resolve("launch-game.exe").toString(), exe.toString()) + args)
-            .redirectErrorStream(true).start()
-        play.helper = process
-        try {
-            if (play.detach) { process.destroy(); return }
-            val out = StringBuilder()
-            process.inputStream.bufferedReader().useLines { lines -> lines.forEach { line ->
-                if (line.startsWith("PID=")) line.substringAfter('=').toLongOrNull()?.let { pid ->
-                    playChild = ProcessHandle.of(pid).orElse(null)
+    private fun runEngine(plan: RuntimePlan, play: Play) {
+        val builder = ProcessBuilder(toolsDir.resolve("launch-game.exe").toString(), plan.engine.exe.toString(),
+            plan.entry, dataDir.resolve("game.lock").toString()).redirectErrorStream(true)
+        val temp = TorrentFiles.directories(dataDir.resolve("Temp"))
+        builder.environment().putAll(mapOf("TMP" to temp.toString(), "TEMP" to temp.toString()))
+        plan.configure(builder.environment())
+        val process = builder.start()
+        // Closing the pipe detaches the UI. The native guard keeps the exclusive save lease.
+        val output = StringBuilder()
+        process.inputStream.bufferedReader().use { pipe ->
+            while (!play.detach) {
+                if (!pipe.ready() && process.isAlive) {
+                    Thread.sleep(100)
+                    continue
                 }
-                out.appendLine(line); if (out.length > 4096) out.delete(0, out.length - 4096)
+                val line = pipe.readLine() ?: break
                 log(line)
-            } }
-            check(process.waitFor() == 0) { "未确认操作成功，请检查转译器窗口及运行日志。\n$out" }
-        } finally {
-            // Only this bundled monitor; never terminate the independent translator/console.
-            if (process.isAlive) {
-                process.destroy()
-                process.waitFor()
+                if (line == "READY") return
+                if (line == "TIMEOUT") ui {
+                    handoffStatus("尚未确认游戏窗口。请查看官方控制台，关闭游戏及脚本窗口后可重试。")
+                }
+                output.appendLine(line)
             }
-            play.helper = null
+        }
+        if (!play.detach) error("未确认游戏窗口，请查看官方控制台和日志：${plan.logs}\n$output")
+    }
+
+    private var dataRevision = 0
+    fun refreshData() = command {
+        val revision = ++dataRevision
+        val selected = store
+        val imports = lib.imports
+        background({
+            val last = selected.lastBackup()?.fileName?.toString()?.take(15)?.let {
+                it.replace(Regex("""(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)"""), "$1-$2-$3 $4:$5:$6")
+            } ?: "暂无备份"
+            val rows = adapters.flatMap { localEngines(it, imports) }.mapNotNull { engine ->
+                runCatching { cache.inspect(engine) }.onFailure { log("无法核对缓存 ${engine.label}：${it.message}") }.getOrNull()
+            }
+            last to rows
+        }) { result ->
+            if (revision == dataRevision) result.onSuccess { (last, rows) -> lastBackup = last; caches = rows }
+                .onFailure { log("读取数据失败：${it.message}") }
         }
     }
-    fun openSaves() = command {
-        if (locatingSaves) return@command
-        val exe = lib.engine; locatingSaves = true
-        background({ Translator.saves(exe) }) { result ->
-            locatingSaves = false
-            if (interactive) result.fold(dialogs::openFolder) { reportFailure("定位存档目录", it) }
+
+    private fun <T> manage(label: String, work: () -> T, done: (T) -> Unit) {
+        cancelPreparation()
+        managing = true
+        busy = label
+        background({ GameLock.use(dataDir, work) }) { result ->
+            managing = false
+            busy = null
+            result.fold({ status = "操作完成。"; done(it) }) { reportFailure(label, it) }
+            refreshData()
         }
     }
-    fun openDlss() = command { dialogs.openFolder(configuredFolder("VICTORY_STREAMLINE_DIR", local.resolve("victory/nvidia-sdk/Streamline/bin/x64"), lib.engine)) }
-    fun openLogs() = command { dialogs.openFolder(local.resolve("victory/logs")) }
+
+    fun changeProfile(main: Boolean) = command {
+        val profiles = dataDir.resolve("Darner/data/$TITLE_ID/profiles")
+        val id = if (main) "main" else {
+            val path = dialogs.select(profiles, "选择 Darner 已有的玩家档案目录", true) ?: return@command
+            require(path.parent == profiles && path.fileName.toString() != "main") { "请选择 $profiles 内的档案。" }
+            TorrentFiles.directories(path, false)
+            path.fileName.toString()
+        }
+        cancelPreparation()
+        lib.set("profile", id)
+        profileId = id
+        refreshData()
+    }
+    fun backup() = command { manage("正在备份", { store.backupNow() }) { status = "已备份到 $it" } }
+    fun exportProgress() = command {
+        val folder = dialogs.select(installDir.parent ?: installDir, "导出到启动器以外的位置", true) ?: return@command
+        require(!folder.startsWith(installDir)) { "请将存档导出到启动器目录以外。" }
+        manage("正在导出", { store.export(folder) }) { status = "已导出到 $it" }
+    }
+    fun importProgress(restore: Boolean) = command {
+        val folder = dialogs.select(if (restore) store.backups else installDir,
+            "选择同时包含 saves 和 storage 的目录", true) ?: return@command
+        if (restore) require(folder.parent == store.backups) { "请选择当前档案的备份批次。" }
+        manage("核对两份进度", { store.importPair(folder, restore, ::confirmOnUi) }) {}
+    }
+    fun clearCache(info: CacheInfo) = command {
+        if (!dialogs.confirm("仅清理 ${info.engine.build.adapter} · ${info.engine.label}\n${info.path}\n预计释放 ${info.size}。下次运行时将重新生成缓存。","清理缓存")) return@command
+        manage("正在清理缓存", { cache.clear(info, game) }) {}
+    }
+    fun openSaves() = command { dialogs.openFolder(store.current) }
+    fun openLogs() = command {
+        val folder = if (adapter == DarnerAdapter) dataDir.resolve("Darner/logs") else
+            localVersions.firstOrNull { it.exe == engine }?.folder?.resolve("logs") ?: error("请先选择完整包。")
+        dialogs.openFolder(folder)
+    }
     fun openGame() = command { dialogs.openFolder(lib.game?.parent ?: error("尚未选择文件，请先到启动页选择。")) }
 }

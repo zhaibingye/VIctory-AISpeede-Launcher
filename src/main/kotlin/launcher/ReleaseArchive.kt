@@ -13,22 +13,38 @@ import java.util.zip.CRC32
 private const val MAX_EXPANDED = 32L shl 30
 private val shortAlias = Regex("~[0-9]")
 
-/** Only called while the verified archive is pinned. All output is staged, CREATE_NEW and marked;
- * a pause can abandon extraction at ANY byte and restart it from the verified archive. */
+/** Only called while the completed download is pinned. All output is staged, CREATE_NEW and marked;
+ * a pause can abandon extraction at ANY byte and restart it from the cached archive. */
 internal fun extractRelease(w: ReleaseWorkspace, archive: Path, version: Path, control: TransferControl,
-                            name: String, source: String, launcher: LauncherUpdateImage? = null): Path {
+                            name: String, source: String, launcher: LauncherUpdateImage?, release: Release): Path {
     val bundle = w.dir.resolve("payload")
     val stage = bundle.resolve("app")
-    control.report(TransferMeter(name, "准备解压", detail = source))
+    control.report(TransferMeter(name, if (release.build?.adapter == DarnerAdapter) "准备安装" else "准备解压", detail = source))
     if (!Files.notExists(bundle, NOFOLLOW_LINKS)) w.remove(bundle, control::checkpoint)
     w.mkdir(bundle); w.mkdir(stage)
     val dirs = hashSetOf(bundle, stage)
     val files = hashSetOf<Path>()
     val entries = HashSet<String>()
-    var exe: Path? = null
     val hashes = mutableMapOf<Path, String>()
     w.check(archive, false)
-    ZipFile(archive.toFile()).use { zip ->
+    val darner = release.build?.adapter == DarnerAdapter
+    if (darner) {
+        val exe = stage.resolve("darner.exe")
+        releaseCheck(Files.size(archive) > 0) { "Empty darner.exe" }
+        files.add(exe)
+        w.writer(exe, create = true).use { channel ->
+            Files.newInputStream(archive, NOFOLLOW_LINKS).use { input ->
+                val out = Channels.newOutputStream(channel)
+                val block = ByteArray(128 * 1024)
+                while (true) {
+                    control.checkpoint()
+                    val n = input.read(block)
+                    if (n < 0) break
+                    out.write(block, 0, n)
+                }
+            }
+        }
+    } else ZipFile(archive.toFile()).use { zip ->
         val headers = zip.fileHeaders
         releaseCheck(!zip.isSplitArchive && headers.size <= 100_000) { "Unsupported ZIP (split or too many entries)" }
         var total = 0L
@@ -82,22 +98,25 @@ internal fun extractRelease(w: ReleaseWorkspace, archive: Path, version: Path, c
             }
             releaseCheck(size == header.uncompressedSize && crc.value == header.crc) { "Corrupt ZIP entry: $path" }
             if (hash != null) hashes[target] = java.util.HexFormat.of().formatHex(hash.digest())
-            if (launcher == null && parts.last().equals(ENGINE, ignoreCase = true)) {
-                releaseCheck(exe == null && size > 0) { "Ambiguous or empty victory.exe" }
-                exe = stage.relativize(target)
-            }
         }
         meter.update(done, finish = true)
     }
     val image = launcher?.prepare(w, stage, dirs, files, hashes) ?: bundle
-    val rel = if (launcher != null) Path.of(LAUNCHER_EXE)
-        else Path.of("app").resolve(exe ?: throw IOException("No victory.exe in the verified archive"))
+    val rel = when {
+        launcher != null -> Path.of(LAUNCHER_EXE)
+        darner -> Path.of("app/darner.exe")
+        else -> {
+            val installed = LarpAdapter.inspect(stage.resolve("Larp/bin/larp.exe"))
+            releaseCheck(installed.build == release.build && installed.tag == release.tag) { "LarpCity 版本或显卡包不匹配" }
+            Path.of("app/Larp/bin/larp.exe")
+        }
+    }
     control.report(TransferMeter(name, "发布安装", detail = source))
     for ((p, directory) in w.inventory(bundle, control::checkpoint)) {
         releaseCheck(if (directory) dirs.remove(p) else files.remove(p)) { "Unexpected staged entry: $p" }
     }
     releaseCheck(dirs.isEmpty() && files.isEmpty()) { "Staged files changed before install" }
-    releaseDirs(version.parent)
+    releaseDirs(version.parent, create = true)
     // On local Windows this is one same-volume MoveFileEx WITHOUT REPLACE_EXISTING.
     // Don't pre-create version (a failed move must be retryable). ATOMIC_MOVE is NOT a substitute:
     // its target replacement semantics are implementation-defined.

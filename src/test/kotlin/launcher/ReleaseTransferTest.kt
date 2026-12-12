@@ -23,12 +23,17 @@ import kotlin.test.assertFailsWith
 class ReleaseTransferTest {
     private val payload = Random(42).nextBytes(420_000)
     private fun zip(entry: String): ByteArray = ByteArrayOutputStream().also { bytes ->
-        ZipOutputStream(bytes).use { out -> out.putNextEntry(ZipEntry(entry)); out.write(payload); out.closeEntry() }
+        ZipOutputStream(bytes).use { out ->
+            for (file in LarpAdapter.required + entry) {
+                out.putNextEntry(ZipEntry(if (file == entry) entry else "Larp/$file"))
+                out.write(if (file == "BUILD.txt") "LarpCity v1.3.1 - Windows NVIDIA (FULL)".toByteArray()
+                    else if (file.endsWith(".exe")) payload else "inert".toByteArray())
+                out.closeEntry()
+            }
+        }
     }.toByteArray()
-    private val archive = zip("nested/victory.exe")
-    private val release get() = Release("synthetic", false, "fixture-win64.zip").apply {
-        officialProof = ReleaseProof(releaseHash(archive), "SHA256SUMS", null)
-    }
+    private val archive = zip("Larp/readme.txt")
+    private val release get() = Release("v1.3.1", false, "larp-v1.3.1-windows-FULL.zip", EngineBuild(LarpAdapter,"NVIDIA"))
 
     private open class Reply(uri: URI, private val code: Int, private val input: InputStream,
                         private val fields: Map<String, String>, val beforeResponse: (Reply) -> Unit = {}) : HttpsURLConnection(uri.toURL()) {
@@ -75,13 +80,12 @@ class ReleaseTransferTest {
     }
 
     @Test fun resumeWithValidatedRangeOrCleanRestart() {
-        for (mode in listOf("valid", "ignored", "wrong-offset", "changed-tag", "different-hash")) fixture { dest, home ->
+        for (mode in listOf("valid", "ignored", "wrong-offset", "changed-tag", "different-length")) fixture { dest, home ->
             val (old, n) = pauseAtPrefix(dest, home)
-            val actual = if (mode == "different-hash") zip("v2/victory.exe") else archive
-            val approved = release.apply { officialProof = ReleaseProof(releaseHash(actual), "", null) }
+            val actual = if (mode == "different-length") zip("Larp/readme2.txt") else archive
             val calls = mutableListOf<String?>()
-            val job = ReleaseTransfer(approved, dest, home) { uri ->
-                val ranged = calls.isEmpty() && mode != "different-hash"
+            val job = ReleaseTransfer(release, dest, home) { uri ->
+                val ranged = calls.isEmpty()
                 val partial = ranged && mode != "ignored"
                 val start = if (partial) n.toInt() else 0
                 val fields = mutableMapOf("ETag" to (if (mode == "changed-tag") "\"v2\"" else "\"v1\""),
@@ -98,13 +102,12 @@ class ReleaseTransferTest {
             val exe = job.run(TransferControl(meters::add) { commits++ }) {}
             check(Files.readAllBytes(exe).contentEquals(payload) && commits == 1)
             val requests = when (mode) {
-                "different-hash" -> listOf(null)
-                "wrong-offset", "changed-tag" -> listOf("bytes=$n-", null)
+                "different-length", "wrong-offset", "changed-tag" -> listOf("bytes=$n-", null)
                 else -> listOf("bytes=$n-")
             }
             check(calls == requests)
             check(meters.any { it.phase == "下载中" && it.total == actual.size.toLong() && it.bytesPerSecond != null })
-            check(meters.any { it.phase == "校验 SHA-256" && it.done == it.total } && meters.any { it.phase == "解压中" })
+            check(meters.none { "SHA" in it.phase } && meters.any { it.phase == "解压中" })
             old.cancel(true) {}; job.cancel(true) {}; check(Files.readAllBytes(exe).contentEquals(payload))
         }
     }
@@ -132,26 +135,25 @@ class ReleaseTransferTest {
         check(ranges == List(2) { "bytes=$retained-" })
     }
 
-    @Test fun historyOnlyOffersPublishedDownloadableVersionsAndKeepsTheirChecksums() {
-        fun entry(tag: String, day: Int, zip: String = "app-win64.zip") =
+    @Test fun historyOnlyOffersPublishedDownloadableVersions() {
+        fun entry(tag: String, day: Int, zip: String = "darner.exe") =
             """{"id":$day,"draft":false,"prerelease":${day == 2},"tag_name":"$tag","published_at":"2026-01-0${day}T00:00:00Z",
                 "assets":[{"name":"$zip","state":"uploaded","digest":"sha256:${day.toString().repeat(64)}"}]}"""
         val page = listOf(entry("one", 1), entry("two", 2), entry("one", 1), entry("source", 3, "src.zip"),
             """{"draft":true}""").joinToString(",", "[", "]")
-        val versions = Releases.history({}, null) { uri -> Reply(uri, 200, page.byteInputStream(), emptyMap()) }
-        check(versions.map { it.tag } == listOf("two", "one"))
-        check(versions.first().prerelease && !versions.last().prerelease)
-        check(versions.last().officialProof?.digest == "1".repeat(64))
+        val versions = Releases.history(DarnerAdapter, {}) { uri -> Reply(uri, 200, page.byteInputStream(), emptyMap()) }
+        check(versions.map { it.tag } == listOf("one"))
+        check(!versions.last().prerelease)
     }
 
     @Test fun retryReadsAllPagesFromTheNewSourceInsteadOfMixingHistories() {
-        fun release(tag: String, time: String) = """{"id":1,"draft":false,"prerelease":true,"tag_name":"$tag","published_at":"$time",
-            "assets":[{"name":"fixture-win64.zip","state":"uploaded"}]}"""
+        fun release(tag: String, time: String) = """{"id":1,"draft":false,"prerelease":false,"tag_name":"$tag","published_at":"$time",
+            "assets":[{"name":"darner.exe","state":"uploaded"}]}"""
         val first = (listOf(release("from-official", "2026-11-01T00:00:00Z")) + List(99) { """{"draft":true}""" })
             .joinToString(",", "[", "]")
         val second = "[${release("from-proxy", "2026-12-01T00:00:00Z")}]"
         val requested = mutableListOf<Pair<String, String>>()
-        val selected = Releases.latest({}, null) { uri ->
+        val selected = Releases.history(DarnerAdapter, {}) { uri ->
             val page = uri.query.substringAfter("&page=")
             requested += uri.host to page
             when (uri.host to page) {
@@ -161,7 +163,7 @@ class ReleaseTransferTest {
                 else -> error("Unexpected request: $uri")
             }
         }
-        check(selected.tag == "from-proxy")
+        check(selected.single().tag == "from-proxy")
         check(requested == listOf("api.github.com" to "1", "api.github.com" to "2", "gh-proxy.com" to "1"))
     }
 
@@ -213,81 +215,64 @@ class ReleaseTransferTest {
         }
     }
 
-    @Test fun currentUpstreamAssetHasAnOfflineOfficialDigestPin() {
-        val release = Release("v0.1.31-beta", true, "Victory-AISpeed-XSS-beta.0.1.31-windows-x64.zip")
-        Releases.validateIdentity(release)
-        val digest = Releases.expectedDigest(release, noMeter, {}, { error("the pinned asset should not need network") })
-        check(digest == "e03ae2dec8c0413cd0cf1b3f20914bfe855f575c5a42b3878bda66db5485ba5d")
+    @Test fun darnerDownloadsDirectlyFromProxyWithoutReadingAnyChecksum() = fixture { dest, home ->
+        val hits = mutableListOf<URI>()
+        val data = "MZ inert sample".toByteArray()
+        val page = """[{"id":1,"draft":false,"prerelease":false,"tag_name":"future","published_at":"2026-11-01T00:00:00Z",
+            "assets":[{"name":"darner.exe","state":"uploaded","digest":"sha256:${"0".repeat(64)}"},
+                {"name":"SHA256SUMS.txt","state":"uploaded"}]}]"""
+        val version = Releases.history(DarnerAdapter, {}, DownloadPriority.MIRROR) { uri ->
+            hits += uri
+            Reply(uri, 200, page.byteInputStream(), emptyMap())
+        }.single()
+        val job = ReleaseTransfer(version, dest, home, priority = DownloadPriority.MIRROR) { uri ->
+            hits += uri
+            Reply(uri, 200, data.inputStream(), emptyMap())
+        }
+        check(Files.readAllBytes(job.run(noMeter) {}).contentEquals(data))
+        check(hits.map { it.host } == listOf("gh-proxy.com", "gh-proxy.com"))
+        check(hits.map { it.path.substringAfterLast('/') } == listOf("releases", "darner.exe"))
     }
 
-    @Test fun unidentifiedFutureVersionCanInstallUsingProxyChecksumFile() = fixture { dest, home ->
-        val release = Release("future", true, "fixture-win64.zip")
-        val checksum = "${releaseHash(archive)}  ${release.name}\n".toByteArray()
-        val requests = mutableListOf<Pair<String, String>>()
-        val logs = mutableListOf<String>()
+    @Test fun allFullVariantsHaveSeparateTargetsAndOnlyTheOfficialPackageIsAccepted() {
+        val tag = "v1.3.1"
+        val names = LarpAdapter.variants.map { LarpAdapter.asset(tag, it) } +
+            listOf("larp-v1.3.1-windows-UPDATE.zip", "larp-v1.3.1-linux-FULL.zip")
+        val assets = names.joinToString(",") { """{"name":"$it","state":"uploaded"}""" }
+        val page = """[{"id":10,"draft":false,"prerelease":false,"tag_name":"$tag","published_at":"2026-01-01T00:00:00Z","assets":[$assets]}]"""
+        val versions = Releases.history(LarpAdapter, {}) { uri ->
+            check(uri.path.contains("larpcity/larp"))
+            Reply(uri, 200, page.byteInputStream(), emptyMap())
+        }
+        check(versions.map { it.name } == names.take(3))
+        check(versions.map { engineDirectory(Path.of("test"), it) }.distinct().size == 3)
+    }
+
+    @Test fun darnerSkipsHtmlResponseAndRestartsFromOfficial() = fixture { dest, home ->
+        val version = Release("future", false, "darner.exe", EngineBuild(DarnerAdapter, "windows"))
+        val hits = mutableListOf<String>()
+        val data = "MZ application".toByteArray()
+        val job = ReleaseTransfer(version, dest, home, priority = DownloadPriority.MIRROR) { uri ->
+            hits += uri.host
+            val body = if (hits.size == 1) "<html>offline</html>".toByteArray() else data
+            Reply(uri, 200, body.inputStream(), mapOf("ETag" to "\"one\"")) { check(it.getRequestProperty("Range") == null) }
+        }
+        check(Files.readAllBytes(job.run(noMeter) {}).contentEquals(data))
+        check(hits == listOf("gh-proxy.com", "github.com"))
+    }
+
+    @Test fun brokenZipIsNotReusedWhenManuallyRetrying() = fixture { dest, home ->
+        var requests = 0
         val job = ReleaseTransfer(release, dest, home) { uri ->
-            val asset = uri.path.substringAfterLast('/')
-            requests += uri.host to asset
-            when {
-                uri.host != "gh-proxy.com" -> Reply(uri, 503, InputStream.nullInputStream(), emptyMap())
-                asset == "SHA256SUMS.txt" -> Reply(uri, 200, ByteArrayInputStream(checksum), emptyMap())
-                asset == release.name -> Reply(uri, 200, ByteArrayInputStream(archive), emptyMap())
-                else -> error("Unexpected request: $uri")
-            }
+            val body = if (++requests == 1) archive.copyOf(30) else archive
+            Reply(uri, 200, body.inputStream(), mapOf("ETag" to "\"one\"")) { check(it.getRequestProperty("Range") == null) }
         }
-        check(Files.readAllBytes(job.run(noMeter, logs::add)).contentEquals(payload))
-        check(requests == listOf("api.github.com" to "future", "github.com" to "SHA256SUMS.txt",
-            "github.com" to "SHA256SUMS", "gh-proxy.com" to "SHA256SUMS.txt",
-            "github.com" to release.name, "gh-proxy.com" to release.name))
-        check(logs.any { "gh-proxy.com 提供的校验清单" in it })
+        assertFailsWith<IOException> { job.run(noMeter) {} }
+        check(Files.readAllBytes(job.run(noMeter) {}).contentEquals(payload))
+        check(requests == 2)
     }
 
-    @Test fun officialManifestHashStillBindsTheProxyResponse() {
-        val release = Release("future", true, "fixture-win64.zip").apply {
-            officialProof = ReleaseProof(null, "SHA256SUMS.txt", releaseHash("official manifest".toByteArray()))
-        }
-        val alternative = "${releaseHash(archive)}  ${release.name}\n".toByteArray()
-        val attempts = mutableListOf<String>()
-        val e = assertFailsWith<ReleaseSourcesExhausted> {
-            Releases.expectedDigest(release, noMeter, {}, { uri ->
-                check(uri.path.endsWith("/SHA256SUMS.txt"))
-                attempts.add(uri.host)
-                Reply(uri, if (uri.host == "github.com") 503 else 200, ByteArrayInputStream(alternative), emptyMap())
-            })
-        }
-        check(attempts == List(4) { if (it % 2 == 0) "github.com" else "gh-proxy.com" })
-        check("Invalid SHA-256" in e.message.orEmpty())
-    }
-
-    @Test fun aPinLearnedInTheFirstCycleStillBindsTheSecond() = fixture { dest, home ->
-        val release = Release("future", true, "fixture-win64.zip")
-        val expectedManifest = releaseHash("official manifest".toByteArray())
-        val fake = "${releaseHash(archive)}  ${release.name}\n".toByteArray()
-        var metadataReads = 0
-        var mirrorReads = 0
-        val job = ReleaseTransfer(release, dest, home, priority = DownloadPriority.MIRROR) { uri ->
-            when (uri.host) {
-                "api.github.com" -> {
-                    check(++metadataReads == 1) { "An official pin should survive retrying the source cycle" }
-                    val meta = """{"draft":false,"prerelease":true,"tag_name":"future","published_at":"2026-11-01T00:00:00Z",
-                        "assets":[{"name":"fixture-win64.zip","state":"uploaded"},
-                        {"name":"SHA256SUMS.txt","state":"uploaded","digest":"sha256:$expectedManifest"}]}"""
-                    Reply(uri, 200, meta.byteInputStream(), emptyMap())
-                }
-                "github.com" -> Reply(uri, 503, InputStream.nullInputStream(), emptyMap())
-                "gh-proxy.com" -> {
-                    check(uri.path.endsWith("SHA256SUMS.txt"))
-                    mirrorReads++
-                    Reply(uri, 200, fake.inputStream(), emptyMap())
-                }
-                else -> error("Unexpected site")
-            }
-        }
-        assertFailsWith<ReleaseSourcesExhausted> { job.run(noMeter) {} }
-        check(metadataReads == 1 && mirrorReads == 2)
-    }
-
-    @Test fun verifyEvenOnMirrorAndStopAfterTwoCycles() = fixture { dest, home ->
+    @Test fun badResponseStopsAfterTwoCycles() = fixture { dest, home ->
         val hosts = mutableListOf<String>()
         val job = ReleaseTransfer(release, dest, home) { uri ->
             hosts += uri.host
@@ -301,7 +286,7 @@ class ReleaseTransferTest {
         job.cancel(true) {}
     }
 
-    @Test fun pauseBeforeCommitThenInstallFromVerifiedCache() = fixture { dest, home ->
+    @Test fun pauseBeforeCommitThenInstallFromCompleteCache() = fixture { dest, home ->
         var calls = 0
         val job = ReleaseTransfer(release, dest, home) { uri -> calls++; Reply(uri, 200, ByteArrayInputStream(archive), emptyMap()) }
         lateinit var control: TransferControl
@@ -315,7 +300,7 @@ class ReleaseTransferTest {
 
     @Test fun failedCommitDoesNotAllowPurgeToTouchTheOccupiedDestination() = fixture { dest, home ->
         val job = ReleaseTransfer(release, dest, home) { uri -> Reply(uri, 200, ByteArrayInputStream(archive), emptyMap()) }
-        val folder = dest.resolve("version-synthetic-${releaseHash("synthetic".toByteArray()).take(16)}")
+        val folder = engineDirectory(dest, release)
         val control = TransferControl({}) {
             Files.createDirectory(folder)
             Files.writeString(folder.resolve("user.txt"), "keep")
@@ -324,7 +309,7 @@ class ReleaseTransferTest {
         check(control.committed)
         job.cancel(true) {}
         check(Files.readString(folder.resolve("user.txt")) == "keep")
-        check(Files.list(dest).use { it.toList() } == listOf(folder))
+        check(Files.list(folder.parent).use { it.toList() } == listOf(folder))
     }
 
     @Test fun metadataChecksUseShortTimeoutsAndDoNotFollowRedirectAfterShutdown() {
@@ -357,20 +342,19 @@ class ReleaseTransferTest {
     }
 
     @Test fun pauseDuringLocalPhasesReusesBytesWithoutNetwork() {
-        for (phase in listOf("校验 SHA-256", "解压中")) fixture { dest, home ->
+        for (phase in listOf("准备解压", "解压中")) fixture { dest, home ->
             var calls = 0
             val job = ReleaseTransfer(release, dest, home) { uri -> calls++; Reply(uri, 200, ByteArrayInputStream(archive), emptyMap()) }
             lateinit var c: TransferControl
-            c = TransferControl({ if (it.phase == phase && it.done == 0L) c.request(TransferStop.PAUSE) })
+            c = TransferControl({ if (it.phase == phase && (it.done ?: 0L) == 0L) c.request(TransferStop.PAUSE) })
             checkInterrupted { job.run(c) {} }; check(!c.committed && calls == 1)
             check(Files.readAllBytes(job.run(noMeter) {}).contentEquals(payload) && calls == 1)
         }
     }
 
-    @Test fun refuseUnsafeZipEvenWithApprovedDigest() = fixture { dest, home ->
+    @Test fun refuseUnsafeZipBeforeCommit() = fixture { dest, home ->
         val content = zip("../escape")
-        val bad = release.apply { officialProof = ReleaseProof(releaseHash(content), "", null) }
-        val job = ReleaseTransfer(bad, dest, home) { uri -> Reply(uri, 200, ByteArrayInputStream(content), emptyMap()) }
+        val job = ReleaseTransfer(release, dest, home) { uri -> Reply(uri, 200, ByteArrayInputStream(content), emptyMap()) }
         val c = noMeter
         check(runCatching { job.run(c) {} }.exceptionOrNull() is IOException && !c.committed)
         job.cancel(true) {}; check(Files.list(dest).use { it.count() } == 0L)

@@ -21,7 +21,7 @@ internal object LauncherReplacement {
         val shell = system.resolve("System32/WindowsPowerShell/v1.0/powershell.exe")
         val plan = stage.resolve(UPDATE_MANIFEST)
         check(releaseAttrs(plan).isRegularFile && releaseHash(Files.readAllBytes(plan)) == ready.manifestHash)
-        val process = command(shell, stage, ready.manifestHash, stateDir, ProcessHandle.current().pid())
+        val process = command(shell, stage, ready.manifestHash, dataDir.resolve("State"), ProcessHandle.current().pid())
         process.directory(installDir.toFile()).redirectErrorStream(true)
             .redirectOutput(stateDir.resolve("launcher-update.log").toFile()).start()
     }

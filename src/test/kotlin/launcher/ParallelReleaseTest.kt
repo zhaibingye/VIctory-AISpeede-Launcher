@@ -23,9 +23,9 @@ import org.junit.jupiter.api.io.TempDir
 /** In-memory HTTP responses and inert archives. No network, processes or game data. */
 class ParallelReleaseTest {
     @TempDir lateinit var root: Path
-    private val payload = Random(11).nextBytes(MIN_PARALLEL_RELEASE_BYTES.toInt() + 71)
+    private val payload = Random(11).nextBytes(MIN_PARALLEL_RELEASE_BYTES.toInt() + 71).apply { "MZ".toByteArray().copyInto(this) }
     private val version = LauncherVersion(9, 8, 7)
-    private val engineArchive = zip(mapOf("victory.exe" to payload))
+    private val engineArchive = payload
 
     private fun zip(entries: Map<String, ByteArray>): ByteArray = ByteArrayOutputStream().also { bytes ->
         ZipOutputStream(bytes).use { out ->
@@ -35,9 +35,7 @@ class ParallelReleaseTest {
     }.toByteArray()
 
     private fun engineJob(server: Server, priority: DownloadPriority = DownloadPriority.GITHUB, dest: String = "dest"): ManagedTransfer {
-        val release = Release("fixture", false, "fixture-win64.zip").apply {
-            officialProof = ReleaseProof(releaseHash(engineArchive), null, null)
-        }
+        val release = Release("fixture", false, "darner.exe", EngineBuild(DarnerAdapter, "windows"))
         return ReleaseTransfer(release, root.resolve(dest), root.resolve("state"), priority = priority, open = server::open)
     }
 
@@ -124,7 +122,7 @@ class ParallelReleaseTest {
             put("VIctoryLauncher/app/launcher.jar", zip(mapOf(LAUNCHER_VERSION_RESOURCE to "$version\n".toByteArray())))
         })
         val server = Server(image)
-        val update = LauncherUpdates.Candidate(version, releaseHash(image), false)
+        val update = LauncherUpdates.Candidate(version)
         val job = LauncherUpdateImage(update).transfer(root.resolve("portable"), root.resolve("state"),
             priority = DownloadPriority.MIRROR, open = server::open)
         assertContentEquals(payload, Files.readAllBytes(job.run(TransferControl({})) {}))

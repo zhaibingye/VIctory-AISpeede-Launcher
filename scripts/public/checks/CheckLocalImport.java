@@ -2,7 +2,8 @@
 import java.nio.file.*;
 import java.util.List;
 import kotlin.Unit;
-import launcher.FrameGeneration;
+import launcher.LarpAdapter;
+import launcher.EngineLibraryKt;
 import launcher.LauncherUpdates;
 import launcher.Library;
 import launcher.LibraryKt;
@@ -29,12 +30,26 @@ class CheckLocalImport {
         catch (Exception expected) { rejected = true; }
         if (!rejected) throw new AssertionError("Runtime accepted a missing Qt plugin");
         var lib = new Library();
-        lib.set("engine", Files.createFile(local.resolve("victory.exe")).toString());
+        Path darner = Files.writeString(local.resolve("darner.exe"), "inert");
         Path game = Files.createFile(local.resolve("game_scarlett_master.exe"));
         lib.set("game", game.toString());
-        if (!lib.getReady() || !LibraryKt.playArguments(game, FrameGeneration.FOLLOW, opt -> opt.selected(lib))
-                .equals(List.of("play", game.toString())))
-            throw new AssertionError("Local import / default play arguments not ready");
+        lib.select(darner);
+        if (!lib.getReady() || !lib.getEngine().equals(darner) || !LibraryKt.getStateDir().startsWith(image))
+            throw new AssertionError("Portable Darner import failed");
+        Path larp = local.resolve("Larp");
+        Files.createDirectories(larp.resolve("bin"));
+        for (String part : List.of("series-x.cmd", "series-s.cmd", "bin/launch.ps1", "bin/larp.exe"))
+            Files.writeString(larp.resolve(part), "inert");
+        Files.writeString(larp.resolve("BUILD.txt"), "LarpCity v1.3.1 - Windows AMD (FULL)");
+        var copy = EngineLibraryKt.importEngine(EngineLibraryKt.resolveImport(LarpAdapter.INSTANCE, larp),
+            LibraryKt.getEngineRoot());
+        lib.set("translator", "larp");
+        lib.select(copy.getExe());
+        if (!lib.getReady() || !lib.getEngine().startsWith(image) || Files.exists(larp.resolve("data")))
+            throw new AssertionError("LarpCity copy failed");
+        lib.set("translator", "darner");
+        if (!new Library().getEngine().equals(darner))
+            throw new AssertionError("Lost selection");
         System.out.println("OK: packaged runtime accepted, missing Qt plugin rejected, local import independent of P2P.");
     }
 }

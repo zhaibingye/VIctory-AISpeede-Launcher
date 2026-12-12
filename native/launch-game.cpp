@@ -1,6 +1,6 @@
 // Build in an x64 MSVC tools prompt: cl /std:c++17 /EHsc /W4 /MT /utf-8 launch-game.cpp
 // Kotlin ProcessBuilder starts this helper directly and reads its stdout/stderr.
-// PID=... means CREATED, not ready. Only the helper exit status confirms startup/completion.
+// READY means a stable window of the selected image. Stay alive as the save lock owner.
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -43,29 +43,6 @@ int winError(const char* operation, DWORD code) {
     return 1;
 }
 
-// The GUI is our direct parent. Watch a kernel handle, not a repeatedly looked-up PID.
-// Refuse to launch if the recorded parent disappeared and its PID has been recycled.
-int watchParent(Handle& parent) {
-    Handle snapshot(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0));
-    if (snapshot.value == INVALID_HANDLE_VALUE) return winError("Cannot identify launcher", GetLastError());
-    PROCESSENTRY32W entry{};
-    entry.dwSize = sizeof(entry);
-    const DWORD self = GetCurrentProcessId();
-    if (!Process32FirstW(snapshot.value, &entry)) return winError("Cannot read process list", GetLastError());
-    while (entry.th32ProcessID != self) {
-        if (!Process32NextW(snapshot.value, &entry)) return failure("Cannot find helper's parent process.");
-    }
-    parent.value = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, entry.th32ParentProcessID);
-    if (!parent.value) return winError("Cannot monitor launcher", GetLastError());
-    FILETIME parentBirth, selfBirth, exit, kernel, user;
-    if (!GetProcessTimes(parent.value, &parentBirth, &exit, &kernel, &user) ||
-        !GetProcessTimes(GetCurrentProcess(), &selfBirth, &exit, &kernel, &user))
-        return winError("Cannot check launcher identity", GetLastError());
-    if (CompareFileTime(&parentBirth, &selfBirth) > 0 || WaitForSingleObject(parent.value, 0) != WAIT_TIMEOUT)
-        return failure("Launcher is no longer running.");
-    return 0;
-}
-
 // Inverse of the Windows CRT/Rust argv parser. Only backslashes before a quote
 // (including our closing quote) need doubling; quotes in the argument are escaped.
 void appendArg(std::wstring& line, std::wstring_view arg) {
@@ -87,7 +64,7 @@ void appendArg(std::wstring& line, std::wstring_view arg) {
     line += L'"';
 }
 
-struct WindowSearch { DWORD pid; HWND found; };
+struct WindowSearch { DWORD pid; HWND found; bool darner; };
 
 BOOL CALLBACK visit(HWND hwnd, LPARAM data) {
     auto& search = *reinterpret_cast<WindowSearch*>(data);
@@ -100,12 +77,9 @@ BOOL CALLBACK visit(HWND hwnd, LPARAM data) {
     const std::wstring_view cls(name), title(caption);
     if (cls == L"#32770" || cls == L"ConsoleWindowClass" || cls == L"CASCADIA_HOSTING_WINDOW_CLASS") return TRUE;
 
-    // victory-gpu/src/host.rs: make_window uses class VIctory. presenter can
-    // instead reuse a guest HWND of ANY class; Meter::frame brands its caption.
-    // Do not guess readiness from an arbitrary app/splash/error window or send
-    // messages to the guest thread (it need not be pumping during startup).
-    const bool host = cls == L"VIctory" && (title == L"Victory-AISpeed" || title == L"VIctory");
-    const bool meter = (title.rfind(L"Victory-AISpeed | ", 0) == 0 || title.find(L" | VIctory ") != title.npos) &&
+    const auto brand = search.darner ? L"darner" : L"larp";
+    const bool host = cls == brand && title == brand;
+    const bool meter = title.find(search.darner ? L" | Darner " : L" | LarpCity ") != title.npos &&
                        title.find(L" fps") != title.npos && title.find(L" ms/frame") != title.npos &&
                        title.find(L" draws/frame") != title.npos;
     if (!host && !meter) return TRUE;
@@ -113,72 +87,109 @@ BOOL CALLBACK visit(HWND hwnd, LPARAM data) {
     return FALSE;
 }
 
-int finished(DWORD wait, HANDLE child) {
-    if (wait == WAIT_OBJECT_0) return failure("Launcher closed; stopped monitoring without terminating victory.exe.");
-    if (wait != WAIT_OBJECT_0 + 1) return winError("Process wait failed", GetLastError());
-    DWORD code;
-    if (!GetExitCodeProcess(child, &code)) return winError("Cannot read victory.exe exit status", GetLastError());
-    std::fprintf(stderr, "launch-game: victory.exe exited before game startup was confirmed (exit %lu / 0x%08lX). "
-                 "Check its console and %%LOCALAPPDATA%%\\victory\\logs.\n", code, code);
-    return code == 0 ? 1 : static_cast<int>(code);
-}
-
-int monitor(HANDLE parent, HANDLE child, DWORD pid) {
-    HANDLE handles[] = { parent, child };
+// The job includes script children and self-restarts, without KILL_ON_JOB_CLOSE.
+// Never mistake PowerShell, a neighbouring game or an existing window for this run.
+int monitor(HANDLE job, const std::filesystem::path& exe, bool darner) {
     const auto start = GetTickCount64();
     HWND candidate = nullptr;
     ULONGLONG since = 0;
-    DWORD delay = 0;
+    bool reported = false;
+    DWORD owner = 0;
     for (;;) {
-        DWORD wait = WaitForMultipleObjects(2, handles, FALSE, delay);
-        if (wait != WAIT_TIMEOUT) return finished(wait, child);
-        WindowSearch search{ pid, nullptr };
-        if (!EnumWindows(visit, reinterpret_cast<LPARAM>(&search)) && !search.found)
-            return winError("Cannot enumerate game windows", GetLastError());
-        const auto now = GetTickCount64();
-        if (now - start >= startupMs)
-            return failure("No confirmed game window within 180 seconds. victory.exe was not terminated; check its console before retrying.");
-        if (candidate != search.found) { candidate = search.found; since = now; }
-        if (candidate && now - since >= stableMs) {
-            wait = WaitForMultipleObjects(2, handles, FALSE, 0); // recheck after observing the window
-            return wait == WAIT_TIMEOUT ? 0 : finished(wait, child);
+        alignas(JOBOBJECT_BASIC_PROCESS_ID_LIST) BYTE bytes[16384]{};
+        auto list = reinterpret_cast<JOBOBJECT_BASIC_PROCESS_ID_LIST*>(bytes);
+        if (!QueryInformationJobObject(job, JobObjectBasicProcessIdList, list, sizeof(bytes), nullptr)) {
+            JOBOBJECT_BASIC_ACCOUNTING_INFORMATION info{};
+            if (QueryInformationJobObject(job, JobObjectBasicAccountingInformation, &info, sizeof(info), nullptr)
+                && !info.ActiveProcesses) break;
+            Sleep(pollMs);
+            continue;
         }
-        delay = pollMs;
+        if (!list->NumberOfProcessIdsInList) break;
+        if (!reported) {
+            HWND found = nullptr;
+            DWORD matched = 0;
+            for (DWORD i = 0; i < list->NumberOfProcessIdsInList && !found; ++i) {
+                const auto pid = static_cast<DWORD>(list->ProcessIdList[i]);
+                Handle child(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid));
+                BOOL member = FALSE;
+                wchar_t path[32768];
+                DWORD n = 32768;
+                if (!child.value || !IsProcessInJob(child.value, job, &member) || !member ||
+                    !QueryFullProcessImageNameW(child.value, 0, path, &n) || _wcsicmp(path, exe.c_str())) continue;
+                WindowSearch search{ pid, nullptr, darner };
+                EnumWindows(visit, reinterpret_cast<LPARAM>(&search));
+                if (search.found && WaitForSingleObject(child.value, 0) == WAIT_TIMEOUT) {
+                    found = search.found;
+                    matched = pid;
+                }
+            }
+            const auto now = GetTickCount64();
+            if (candidate != found || owner != matched) {
+                candidate = found; owner = matched; since = now;
+            }
+            if (candidate && now - since >= stableMs) {
+                std::printf("PID=%lu\nREADY\n", owner);
+                std::fflush(stdout);
+                reported = true;
+            } else if (now - start >= startupMs) {
+                std::printf("TIMEOUT\n");
+                std::fflush(stdout);
+                reported = true;
+            }
+        }
+        Sleep(reported ? 500 : pollMs);
     }
+    return reported ? 0 : failure("Game exited before the game window was ready.");
 }
 
 int run(int argc, wchar_t* argv[]) {
-    if (argc < 3 || std::wstring_view(argv[2]) != L"play")
-        return failure("Usage: launch-game <absolute victory.exe> play [args...]");
-    std::filesystem::path exe(argv[1]);
+    if (argc != 4) return failure("Expected executable, entry and lock.");
+    std::filesystem::path exe(argv[1]), lock(argv[3]);
     exe.make_preferred();
-    if (!exe.is_absolute() || _wcsicmp(exe.filename().c_str(), L"victory.exe") != 0)
-        return failure("Expected an absolute path to victory.exe.");
-    const DWORD attrs = GetFileAttributesW(exe.c_str());
-    if (attrs == INVALID_FILE_ATTRIBUTES) return winError("Cannot access selected victory.exe", GetLastError());
-    if (attrs & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_DEVICE)) return failure("Selected victory.exe is not a file.");
-    const auto cwd = exe.parent_path();
+    const std::wstring_view entry(argv[2]);
+    const bool darner = entry == L"darner";
+    if (!exe.is_absolute() || !lock.is_absolute() || lock.filename() != L"game.lock" ||
+        _wcsicmp(exe.filename().c_str(), darner ? L"darner.exe" : L"larp.exe") ||
+        (!darner && (entry != L"series-s.cmd" && entry != L"series-x.cmd")))
+        return failure("Unrecognized official entry.");
+    const auto cwd = darner ? exe.parent_path() : exe.parent_path().parent_path();
+    auto program = exe;
+    if (!darner) {
+        if (_wcsicmp(exe.parent_path().filename().c_str(), L"bin") ||
+            !std::filesystem::is_regular_file(cwd / entry)) return failure("Incomplete Windows FULL package.");
+        wchar_t system[MAX_PATH];
+        const auto length = GetSystemDirectoryW(system, MAX_PATH);
+        if (!length || length >= MAX_PATH) return failure("System directory unavailable.");
+        program = std::filesystem::path(system) / L"cmd.exe";
+    }
     std::wstring line;
-    appendArg(line, exe.native());
-    for (int i = 2; i < argc; ++i) appendArg(line, argv[i]);
-    if (line.size() >= 32767) return failure("Arguments exceed the Windows command-line length limit.");
-
-    Handle parent;
-    if (int err = watchParent(parent)) return err;
-    DWORD flags = CREATE_NEW_CONSOLE;
+    appendArg(line, program.native());
+    if (!darner) {
+        line += L" /d /c ";
+        line.append(entry);
+    }
+    Handle lease(CreateFileW(lock.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
+                             FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+    if (lease.value == INVALID_HANDLE_VALUE) return winError("Game data busy", GetLastError());
+    Handle job(CreateJobObjectW(nullptr, nullptr));
+    if (!job.value) return winError("Cannot create game job", GetLastError());
+    DWORD flags = CREATE_NEW_CONSOLE | CREATE_SUSPENDED;
     BOOL inJob = FALSE;
     if (!IsProcessInJob(GetCurrentProcess(), nullptr, &inJob)) return winError("Cannot check launcher job", GetLastError());
-    if (inJob) flags |= CREATE_BREAKAWAY_FROM_JOB; // never retry in a potentially kill-on-close job
+    if (inJob) flags |= CREATE_BREAKAWAY_FROM_JOB;
     STARTUPINFOW startup{};
-    startup.cb = sizeof(startup); // no STARTF_USESTDHANDLES: translator gets its own console I/O
+    startup.cb = sizeof(startup);
     PROCESS_INFORMATION pi{};
-    if (!CreateProcessW(exe.c_str(), line.data(), nullptr, nullptr, FALSE, flags, nullptr, cwd.c_str(), &startup, &pi))
-        return winError(inJob ? "Cannot start independent victory.exe (launcher job may forbid breakaway)" : "Cannot start victory.exe", GetLastError());
-    Handle child(pi.hProcess);
-    CloseHandle(pi.hThread);
-    if (std::printf("PID=%lu\n", pi.dwProcessId) < 0 || std::fflush(stdout) != 0)
-        return failure("Cannot report the PID; victory.exe was started and was not terminated.");
-    return monitor(parent.value, child.value, pi.dwProcessId);
+    if (!CreateProcessW(program.c_str(), line.data(), nullptr, nullptr, FALSE, flags, nullptr, cwd.c_str(), &startup, &pi))
+        return winError("Cannot start official entry", GetLastError());
+    Handle child(pi.hProcess), thread(pi.hThread);
+    if (!AssignProcessToJobObject(job.value, child.value) || ResumeThread(thread.value) == DWORD(-1)) {
+        auto code = GetLastError();
+        TerminateProcess(child.value, 1); // suspended, before any translator code ran
+        return winError("Cannot supervise game", code);
+    }
+    return monitor(job.value, exe, darner);
 }
 } // namespace
 

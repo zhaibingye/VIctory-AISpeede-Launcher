@@ -17,25 +17,56 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.*
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import java.awt.GraphicsEnvironment
+import java.util.Locale
 import androidx.compose.ui.unit.*
 
 internal val CanvasBg=Color(0xFFF3F6F4); internal val Paper=Color(0xFFFFFFFF)
-internal val Ink=Color(0xFF16332F); internal val Muted=Color(0xFF506760); internal val Line=Color(0xFFD9E4DE)
+internal val Ink=Color(0xFF16332F); internal val Muted=Color(0xFF425B55); internal val Line=Color(0xFFD9E4DE)
 internal val Accent=Color(0xFF006C58); internal val Mint=Color(0xFFD9F3E7); internal val Mist=Color(0xFFEEF5F1)
 private val scheme=lightColorScheme(primary=Accent,onPrimary=Color.White,primaryContainer=Mint,onPrimaryContainer=Color(0xFF004F40),
     secondary=Color(0xFF46685D),secondaryContainer=Mist,background=CanvasBg,onBackground=Ink,surface=Paper,onSurface=Ink,
     surfaceContainer=Paper,surfaceContainerLow=Mist,surfaceVariant=Mist,onSurfaceVariant=Muted,outline=Color(0xFF91AAA0),outlineVariant=Line)
-@Composable internal fun StudioTheme(content:@Composable ()->Unit) { MaterialTheme(colorScheme=scheme,content=content) }
-@Composable internal fun Body(text:String,modifier:Modifier=Modifier,color:Color=Muted) { Text(text,modifier,color=color,fontSize=14.sp,lineHeight=21.sp) }
-@Composable internal fun Eyebrow(text:String,color:Color=Accent) { Text(text,color=color,fontWeight=FontWeight.Bold,fontSize=11.sp,letterSpacing=1.25.sp,lineHeight=16.sp) }
+// Use the native Chinese UI family for mixed text instead of switching faces per glyph.
+// Hint at the display's real pixel density, including fractional Windows display scales.
+@OptIn(ExperimentalTextApi::class)
+private fun desktopTypography(): Typography {
+    val families = GraphicsEnvironment.getLocalGraphicsEnvironment().getAvailableFontFamilyNames(Locale.ENGLISH).toSet()
+    val face = listOf("Microsoft YaHei UI", "Microsoft YaHei", "DengXian")
+        .firstOrNull { it in families }?.let { FontFamily(it) } ?: FontFamily.SansSerif
+    val raster = FontRasterizationSettings(
+        smoothing = FontSmoothing.AntiAlias, hinting = FontHinting.Full,
+        subpixelPositioning = false, autoHintingForced = false
+    )
+    val paragraph = ParagraphStyle(platformStyle = PlatformParagraphStyle(raster))
+    fun TextStyle.desktop() = copy(fontFamily = face, letterSpacing = 0.sp).merge(paragraph)
+    return with(Typography()) {
+        copy(
+            displayLarge = displayLarge.desktop(), displayMedium = displayMedium.desktop(), displaySmall = displaySmall.desktop(),
+            headlineLarge = headlineLarge.desktop(), headlineMedium = headlineMedium.desktop(), headlineSmall = headlineSmall.desktop(),
+            titleLarge = titleLarge.desktop(), titleMedium = titleMedium.desktop(), titleSmall = titleSmall.desktop(),
+            bodyLarge = bodyLarge.desktop(), bodyMedium = bodyMedium.desktop(), bodySmall = bodySmall.desktop(),
+            labelLarge = labelLarge.desktop(), labelMedium = labelMedium.desktop(), labelSmall = labelSmall.desktop()
+        )
+    }
+}
+
+private val studioTypography by lazy(::desktopTypography)
+@Composable internal fun StudioTheme(content:@Composable ()->Unit) {
+    MaterialTheme(colorScheme = scheme, typography = studioTypography, content = content)
+}
+@Composable internal fun Body(text:String,modifier:Modifier=Modifier,color:Color=Muted) { Text(text,modifier,color=color,fontSize=15.sp,lineHeight=22.sp) }
+@Composable internal fun Eyebrow(text:String,color:Color=Accent) { Text(text,color=color,fontWeight=FontWeight.Bold,fontSize=12.sp,letterSpacing=0.65.sp,lineHeight=16.sp) }
 @Composable internal fun Pill(text:String,positive:Boolean=false) {
     Surface(shape=CircleShape,color=if(positive) Mint else Mist) { Text(text,Modifier.padding(horizontal=10.dp,vertical=4.dp),color=if(positive) Accent else Muted,fontSize=12.sp,lineHeight=16.sp,fontWeight=FontWeight.Medium) }
 }
 @Composable internal fun Action(text:String,onClick:()->Unit,enabled:Boolean=true,primary:Boolean=false,symbol:Mark?=null) {
     val inner:@Composable RowScope.()->Unit={
         if(symbol!=null) { Symbol(symbol,Modifier.size(17.dp),LocalContentColor.current); Spacer(Modifier.width(7.dp)) }
-        Text(text,fontWeight=FontWeight.Medium,fontSize=14.sp)
+        Text(text,fontWeight=FontWeight.Medium,fontSize=15.sp)
     }
     val padding=PaddingValues(horizontal=14.dp,vertical=8.dp)
     if(primary) Button(onClick,enabled=enabled,shape=RoundedCornerShape(12.dp),contentPadding=padding,content=inner)
@@ -62,7 +93,7 @@ private val scheme=lightColorScheme(primary=Accent,onPrimary=Color.White,primary
     }
 }
 @Composable internal fun IconTile(mark:Mark) { Box(Modifier.size(32.dp).background(Mist,RoundedCornerShape(9.dp)),contentAlignment=Alignment.Center) { Symbol(mark,Modifier.size(18.dp)) } }
-internal enum class Mark { PLAY, DOWN, BOX, INFO, FOLDER, CHIP, SLIDERS, LOG, LINK, HEART, SHIELD, CHEVRON, CHECK }
+internal enum class Mark { PLAY, DOWN, BOX, INFO, FOLDER, CHIP, SLIDERS, LOG, LINK, HEART, CHAT, TV, SHIELD, CHEVRON, CHECK, BOOK, SEARCH, CLOSE }
 @Composable internal fun Symbol(mark:Mark,modifier:Modifier=Modifier.size(21.dp),tint:Color=Accent) {
     Canvas(modifier) {
         scale(size.width/24f,size.height/24f,Offset.Zero) {
@@ -81,10 +112,23 @@ internal enum class Mark { PLAY, DOWN, BOX, INFO, FOLDER, CHIP, SLIDERS, LOG, LI
                 Mark.SLIDERS -> { path(3,7,8,7); rect(8,4,5,6,2);path(13,7,21,7);path(3,17,13,17);rect(13,14,5,6,2);path(18,17,21,17) }
                 Mark.LOG -> { rect(4,3,16,18,3);path(8,8,16,8);path(8,12,16,12);path(8,16,13,16) }
                 Mark.LINK -> { path(7,6,3,6,3,20,18,20,18,16);path(12,4,20,4,20,12);path(20,4,10,14) }
+                Mark.CHAT -> {
+                    path(3,4,21,4,21,17,10,17,5,21,5,17,3,17,close=true)
+                    for (x in listOf(8f,12f,16f)) drawCircle(tint,1.05f,Offset(x,10.5f))
+                }
+                Mark.TV -> { rect(2,6,20,15,4); path(7,2,11,6); path(17,2,13,6); path(8,12,8,15); path(16,12,16,15) }
                 Mark.HEART -> { val p=Path().apply { moveTo(12f,20f);cubicTo(7f,17f,1f,12f,3f,7f);cubicTo(5f,2f,10f,4f,12f,7f);cubicTo(16f,0f,23f,4f,21f,11f);cubicTo(20f,15f,15f,18f,12f,20f);close() };drawPath(p,tint,style=Stroke(1.7f)) }
                 Mark.SHIELD -> { path(12,2,21,6,20,14,17,18,12,22,7,18,4,14,3,6,close=true);path(8,12,11,15,16,9) }
                 Mark.CHEVRON -> path(6,10,12,16,18,10)
                 Mark.CHECK -> path(4,12,9,17,20,6)
+                Mark.BOOK -> {
+                    path(12,6,8,4,2,4,2,19,8,19,12,21,16,19,22,19,22,4,16,4,12,6,12,21)
+                }
+                Mark.SEARCH -> {
+                    drawCircle(tint,7f,Offset(10f,10f),style=Stroke(1.8f))
+                    path(15,15,21,21)
+                }
+                Mark.CLOSE -> { path(6,6,18,18); path(6,18,18,6) }
             }
         }
     }

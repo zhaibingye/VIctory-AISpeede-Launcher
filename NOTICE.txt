@@ -3,14 +3,23 @@ Copyright (C) 烨染霜华
 SPDX-License-Identifier: GPL-3.0-only
 
 原作者 / Original author: 烨染霜华
-转译器项目: https://github.com/zhaibingye/VIctory-AISpeede
+启动器项目: https://github.com/zhaibingye/VIctory-AISpeede-Launcher
+支持的转译器: https://github.com/tyr0nsur/Darner 和 https://github.com/larpcity/larp
 
 本启动器原创代码以 GNU General Public License version 3 发布；许可全文见 LICENSE。
 依照 GPLv3 第 4、5 条和第 7(b) 条，重新分发及二次开发时须保留本版权与原作者署名声明，
 并明确标注修改及日期。允许在保留原署名的同时署上后续贡献者的姓名。
+v2.1.1（2026-12-13）：转译器和启动器更新仅使用 GitHub 官方和 gh-proxy.com，移除网盘入口，不再核对发布方的 SHA-256。
+v2.1.0（2026-12-13）：新增内置新手指南、分转译器和设备的按键教程、跨章节搜索及离线浏览器阅读。
+v2.0.2（2026-12-13）：修复 Windows 非整数缩放下窗口拉伸导致的文字模糊。关于页首项为启动器作者的 B 站主页。
+v2.0.1（2026-12-13）：优化中文字体显示，新增独立打赏页和 QQ 群入口，恢复作者主页并补充各仓库说明。
+v2.0.0（2026-12-13）：改用 Darner 和 LarpCity 官方入口，加入多版本安装、独立缓存、统一存档与备份，运行数据集中在便携目录。移除旧转译器及画面选项。
 v1.3.0（2026-12-12）：启动与下载界面分页，窗口按桌面可用区域缩放；新增本地转译器切换、历史版本下载、游戏资源分项下载与启动器原位更新。移除新手向导和图形组件安装功能。
 v1.2.0（2026-12-05）：新增自动准备启动、新手教程与可选着色器预编译；重整启动页，加入可选下载优先级、并行续传；修复 BT 暂存写盘竞态与启动查询文件占用。
 v1.1.1（2026-12-03）：加入网盘自动回退、版本选择和手动下载入口；修复发布分页、续传暂存与暂停状态问题。
 v1.1.0（2026-12-03）：加入启动器自更新、游戏按键说明、按显卡筛选插帧和安装完成卡；修复发布暂存、传输恢复及图形诊断问题。
 本软件不提供担保。转译器及第三方组件各自的版权、许可与署名不被本声明取代。
 收款码用于向原作者自愿捐赠，不在代码的 GPL 授权范围内。游戏文件不包含在启动器中。
+
+GitHub 图标来自 https://github.com/primer/octicons/blob/main/icons/mark-github-24.svg
+Copyright (c) 2026 GitHub Inc. 许可全文见 app/launcher.jar 内的 icons/octicons-LICENSE.txt。

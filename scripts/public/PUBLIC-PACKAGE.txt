@@ -5,19 +5,27 @@ VIctoryLauncher · Windows x64 完整便携版
 2. 打开 VIctoryLauncher 目录，双击 VIctoryLauncher.exe。无需管理员权限，也无需
    下载或安装 Java、7-Zip、qBittorrent、Qt 或 Visual C++ 运行库。此版本没有首次
    准备下载器步骤。请保留 tools 中的 EXE、DLL、qt.conf 和完整 plugins 子目录。
-3. 在「启动」页选择本地转译器版本，或手动选择 victory.exe 与
-   game_scarlett_master.exe 或其所在目录。仅有游戏本体时，先选好程序目录，
-   再到「下载 → 下载列表」单独下载游戏主程序，完成后自动解压并保留原始 ZIP。
-   已有文件可离线导入。ZIP 本身不包含转译器、游戏、驱动或种子任务。
+3. 在「启动」页选 Darner 或 LarpCity，选择 game_scarlett_master.exe 或游戏目录。
+   导入 Darner 请选择 darner.exe。导入 LarpCity 请选择解压后的 Windows FULL 包中
+   的 Larp 文件夹，启动器会创建独立程序副本。画面设置请在游戏内菜单调整。
+   在下载列表可切换版本与显卡包。游戏主程序 ZIP 跟随游戏的下载目录。
+   本包不含转译器、游戏、驱动或种子任务。
 4. 下载或自愿做种时，启动器使用随包的私有 qBittorrent Enhanced Edition
    5.3.1.10；不会借用系统安装的 qBittorrent。联网获取游戏/版本信息或传输数据
    仍需网络。只获取并分享你有权使用和分发的内容。
-5. 在「下载 → 下载列表」检查转译器和启动器更新。从 v1.3.0 开始，启动器下载并
-   校验新版后，选择「更新并重启」即可在当前目录更新，保留用户配置。更新时请
-   等待程序自动重新打开，不要手动重复启动。
+5. 在「下载 → 下载列表」检查转译器和启动器更新。两者只通过 GitHub 官方与
+   gh-proxy.com 下载，最多尝试两轮，不核对发布方的 SHA-256。请确认你信任下载来源。
+   启动器更新包就绪后，选择「更新并重启」即可原位更新，保留用户配置。
+   更新时请等待程序自动重新打开，不要手动重复启动。
+6. 「关于」首栏是启动器作者的 B 站主页，下面是项目仓库。「打赏」内可放大查看收款码，完全自愿。
+   点击左下角「加 QQ 群」可打开群邀请，同时显示二维码和群号 704480363。
+7. 在「启动」页切换到「新手指南」或「按键教程」，可离线搜索教程内容。
+   想在游戏运行时继续查阅，启动游戏前点「浏览器阅读」，本地网页保存在 LauncherData\Guides。
 
-配置：launcher.properties 在使用时创建于启动器旁；私有任务状态位于
-%LOCALAPPDATA%\VIctoryLauncher。不要将已使用的便携目录重新打包分发。
+配置在 launcher.properties，程序副本在 engines，运行数据、私有任务、统一存档和
+备份在 LauncherData。请解压到可写的本地 NTFS 目录。游戏退出后可从「数据管理」
+导入一对 saves 和 storage。删除启动器目录前请先导出进度到其他位置，备份也在
+启动器内。请勿分发使用过的目录。
 
 源码、版权与许可：见 LICENSE、NOTICE.txt、third-party-notices\SOURCES.md、
 third-party-notices\ee-ci、third-party-notices\MSVC-NOTICE.txt 和 runtime\legal。

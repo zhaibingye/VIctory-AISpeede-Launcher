@@ -50,12 +50,12 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Launcher icon generation failed ($LASTEXITCODE)." }
     # jdeps --multi-release 17 on the Compose/M3 runtime: desktop (AWT/fonts),
     # compiler, instrument, sql and unsupported; also preserve TLS and zh locale support.
-    $modules = 'java.desktop,java.compiler,java.instrument,java.sql,java.net.http,jdk.crypto.ec,jdk.unsupported,jdk.charsets,jdk.localedata,jdk.accessibility'
+    $modules = 'java.desktop,java.compiler,java.instrument,java.sql,java.net.http,jdk.crypto.ec,jdk.unsupported,jdk.charsets,jdk.localedata,jdk.accessibility,jdk.security.auth'
     $notice = Get-Content -LiteralPath "$root/NOTICE.txt" -Encoding UTF8
     $copyright = $notice | Where-Object { $_ -match '^Copyright \(C\) .+$' } | Select-Object -First 1
     if (-not $copyright) { throw 'NOTICE.txt is missing the original author copyright line.' }
     $author = $copyright.Substring('Copyright (C) '.Length).Trim()
-    & "$JdkHome/bin/jpackage.exe" --type app-image --name $name --dest $stage --input $inputDir --icon $launcherIcon --app-version $version --vendor $author --copyright $copyright --main-jar launcher.jar --main-class launcher.MainKt --add-modules $modules --jlink-options '--strip-native-commands --strip-debug --no-man-pages --no-header-files --compress=2' --java-options '-Dfile.encoding=UTF-8'
+    & "$JdkHome/bin/jpackage.exe" --type app-image --name $name --dest $stage --input $inputDir --icon $launcherIcon --app-version $version --vendor $author --copyright $copyright --main-jar launcher.jar --main-class launcher.MainKt --add-modules $modules --jlink-options '--strip-native-commands --strip-debug --no-man-pages --no-header-files --compress=2' --java-options '-Dfile.encoding=UTF-8' --java-options '-Djava.io.tmpdir=$APPDIR/../LauncherData/Temp'
     if ($LASTEXITCODE -ne 0) { throw "jpackage failed ($LASTEXITCODE)." }
 
     $image = Join-Path $stage $name

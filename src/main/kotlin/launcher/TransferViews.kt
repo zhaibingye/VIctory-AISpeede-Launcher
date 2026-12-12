@@ -102,12 +102,12 @@ private val DownloadKind.service: String get() = when (this) {
 
 @Composable internal fun ManualDownloadFallback(app: LauncherState, launcher: Boolean) {
     val instructions = if (launcher) "请先退出启动器，再将完整 Windows x64 便携包中的程序文件解压到原目录，保留个人配置。"
-        else "下载转译器 ZIP，完整解压后在「启动」页选择 victory.exe。"
+        else "请从官方仓库下载 darner.exe 或 LarpCity Windows FULL 包，解压后在启动页导入。"
     Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp), color = Mist) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Text("自动来源不可用？", color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-            Body("$instructions 请自行核对文件来源、版本和校验值。")
-            Action("夸克网盘手动下载", app::openManualDownload, enabled = !app.downloads.closing, symbol = Mark.LINK)
+            Body("$instructions 请确认文件来源和版本。")
+            Action("打开官方发行页", { app.openReleasePage(launcher) }, enabled = !app.downloads.closing, symbol = Mark.LINK)
         }
     }
 }
@@ -120,7 +120,7 @@ private val DownloadKind.service: String get() = when (this) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 IconTile(Mark.CHECK)
                 Column(Modifier.weight(1f)) {
-                    Eyebrow(if (launcher) "下载与校验已完成" else "下载、解压和安装均已完成")
+                    Eyebrow(if (launcher) "更新包已就绪" else "下载和安装已完成")
                     Text(row.title, color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                 }
                 Surface(color = Paper, shape = RoundedCornerShape(50)) {
@@ -216,7 +216,7 @@ private val PartAction.label: String get() = when (this) {
             Text(if (payload && fraction != null) "已下载 $percent" else percent,
                 color = if (fraction != null) Accent else Muted, fontSize = 13.sp)
         }
-        // The same stream may switch from network bytes to checksum or extraction bytes.
+        // The same stream may switch from network bytes to extraction bytes.
         if (meter.phase.isNotBlank()) Body("${if (running) "阶段" else "最后阶段"}：${meter.phase}")
         if (fraction != null) LinearProgressIndicator(progress = { fraction.toFloat() }, modifier = Modifier.fillMaxWidth())
         else if (running && total != 0L) LinearProgressIndicator(Modifier.fillMaxWidth())

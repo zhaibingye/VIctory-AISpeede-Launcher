@@ -10,6 +10,7 @@ import java.awt.Dimension
 import java.awt.GraphicsEnvironment
 import java.awt.Window as AwtWindow
 import java.util.Locale
+import java.util.Properties
 import javax.swing.JOptionPane
 import javax.swing.UIManager
 
@@ -25,11 +26,22 @@ internal fun initialWindowSize(workWidth: Int, workHeight: Int): Dimension {
     return Dimension(BASE_WIDTH * steps / stepsPerUnit, BASE_HEIGHT * steps / stepsPerUnit)
 }
 
+// On Windows at fractional DPI, Skiko 0.9.22.2 can size the D3D buffer and AWT
+// canvas differently. The final stretch blurs the entire frame. Use its native
+// 1:1 software blit for all launcher windows, without changing Windows scaling.
+internal fun configureLauncherRendering(properties: Properties = System.getProperties()) {
+    properties.putIfAbsent("skiko.renderApi", "SOFTWARE_FAST")
+}
+
 fun main() {
     Locale.setDefault(Locale.SIMPLIFIED_CHINESE)
     val library = try {
         require(System.getProperty("os.name").startsWith("Windows")) { "此启动器仅支持 Windows x64。" }
-        LauncherInstance.acquire(stateDir)
+        configureLauncherRendering()
+        System.setProperty("skiko.data.path", TorrentFiles.directories(dataDir.resolve("Cache/Skiko")).toString())
+        System.setProperty("java.io.tmpdir", TorrentFiles.directories(dataDir.resolve("Temp")).toString())
+        LauncherInstance.acquire(dataDir.resolve("State"))
+        GameLock.use(dataDir) { }
         UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName()) // platform file chooser only
         Library()
     } catch (e: Exception) { JOptionPane.showMessageDialog(null,e.message,"无法初始化启动器",JOptionPane.ERROR_MESSAGE); return }
@@ -46,7 +58,7 @@ fun main() {
             width = initial.width.dp, height = initial.height.dp)
         Window(onCloseRequest=app::requestClose, state=windowState, icon=launcherIcon(), title="VIctory AISpeede  ·  启动器", onPreviewKeyEvent={ e ->
             if (e.type == KeyEventType.KeyDown && e.isAltPressed && !e.isCtrlPressed) {
-                val index=listOf(Key.One,Key.Two,Key.Three,Key.Four).indexOf(e.key)
+                val index=listOf(Key.One,Key.Two,Key.Three,Key.Four,Key.Five).indexOf(e.key)
                 if (index >= 0) { app.page=Section.entries[index]; true } else false
             } else false
         }) {

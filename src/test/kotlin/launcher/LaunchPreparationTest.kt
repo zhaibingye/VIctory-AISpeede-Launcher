@@ -16,7 +16,7 @@ import launcher.DownloadKind.GAME
 
 /** Local, scripted snapshots only. No executable, GPU probe, downloads, or native process. */
 class LaunchPreparationTest {
-    private val engine = Path.of("translator", launcher.ENGINE)
+    private val engine = Path.of("translator", DarnerAdapter.binary)
     private val game = Path.of("game", launcher.GAME)
     private val neither = LaunchFiles(null, null)
     private val gameOnly = LaunchFiles(null, game)
@@ -49,16 +49,6 @@ class LaunchPreparationTest {
     @Test fun missingWindowsDirectoryDoesNotCheckTheWorkingDirectory() {
         assertFalse(SystemD3D12.check(null).present)
         assertFalse(SystemD3D12.check(Path.of("relative")).present)
-    }
-
-    @Test fun shaderScanIsAnExplicitAlternativeToDirectPlay() {
-        val directory = Path.of("游戏目录 & 空格").toAbsolutePath().normalize()
-        val exe = directory.resolve(launcher.GAME)
-        assertNull(LaunchMode.DIRECT.shaderArguments(exe))
-        assertEquals(listOf("shaders", directory.toString()), LaunchMode.PRECOMPILE.shaderArguments(exe))
-        val atDriveRoot = directory.root.resolve(launcher.GAME)
-        assertNull(LaunchMode.DIRECT.shaderArguments(atDriveRoot))
-        assertFailsWith<IllegalArgumentException> { LaunchMode.PRECOMPILE.shaderArguments(atDriveRoot) }
     }
 
     @Test fun onlyQueuesMissingResources() {

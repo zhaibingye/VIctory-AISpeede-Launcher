@@ -61,8 +61,8 @@ class LauncherUpdateTest {
         if (uri.path.endsWith("/repos/zhaibingye/VIctory-AISpeede-Launcher/releases/latest")) Reply(uri, 200, bytes)
         else Reply(uri, 404, byteArrayOf())
     }
-    private fun transfer(bytes: ByteArray, open: (URI) -> HttpsURLConnection): ManagedTransfer {
-        val candidate = assertIs<LauncherUpdateStatus.Available>(discover(meta(latest, releaseHash(bytes)))).candidate
+    private fun transfer(open: (URI) -> HttpsURLConnection): ManagedTransfer {
+        val candidate = assertIs<LauncherUpdateStatus.Available>(discover(meta(latest, null))).candidate
         return LauncherUpdateImage(candidate).transfer(parent, state, open = open)
     }
 
@@ -74,10 +74,8 @@ class LauncherUpdateTest {
         assertIs<LauncherUpdateStatus.NoUpdate>(discover(meta(LauncherVersion(1, 8, 99), null)))
         val digest = "ab".repeat(32)
         val update = assertIs<LauncherUpdateStatus.Available>(discover(meta(latest, digest))).candidate
-        assertEquals(digest, update.digest)
-        assertFalse(update.proxyChecksum)
         assertTrue(update.url.endsWith("/v1.10.0/VIctoryLauncher-v1.10.0-windows-x64.zip"))
-        assertFailsWith<IOException> { discover(meta(latest, null)) }
+        assertIs<LauncherUpdateStatus.Available>(discover(meta(latest, null)))
         assertFailsWith<IOException> { discover(meta(latest, digest, prerelease = true)) }
         assertFailsWith<IOException> { discover(meta(latest, digest, includeFull = false)) }
     }
@@ -92,7 +90,7 @@ class LauncherUpdateTest {
         val staging = parent.resolve("${ReleaseWorkspaceKind.LAUNCHER.prefix}00000000-0000-0000-0000-000000000000/payload/app")
         val notice = prefix + "n".repeat((245 - staging.toString().length - 1 - prefix.length - 4).coerceAtLeast(1)) + ".txt"
         val bytes = image(extra = notice); val attempts = mutableListOf<String>()
-        val job = transfer(bytes) { uri -> attempts += uri.host; Reply(uri, 200, bytes) }
+        val job = transfer { uri -> attempts += uri.host; Reply(uri, 200, bytes) }
         val result = job.run(noMeter) {}
         assertEquals(parent, result.parent.parent)
         assertTrue(result.parent.fileName.toString().startsWith(".vlu-"))
@@ -107,7 +105,7 @@ class LauncherUpdateTest {
         job.cancel(true) {}
         assertTrue(Files.exists(result))
         assertEquals(listOf("github.com"), attempts)
-        assertEquals(parent, assertIs<LauncherUpdateStatus.Available>(discover(meta(latest, releaseHash(bytes)))).target)
+        assertEquals(parent, assertIs<LauncherUpdateStatus.Available>(discover(meta(latest, null))).target)
     }
 
     @Test fun unrelatedVersionDirectoryNeverControlsInPlaceUpdates() {
@@ -130,7 +128,7 @@ class LauncherUpdateTest {
 
     @Test fun replaceUpdatesInPlaceAndPreservesPreferencesAndExtraFiles() {
         val bytes = image()
-        val staged = transfer(bytes) { uri -> Reply(uri, 200, bytes) }.run(noMeter) {}.parent
+        val staged = transfer { uri -> Reply(uri, 200, bytes) }.run(noMeter) {}.parent
         val hash = releaseHash(Files.readAllBytes(staged.resolve(UPDATE_MANIFEST)))
         val user = Files.writeString(parent.resolve("launcher.properties"), "my settings")
         val old = Files.writeString(parent.resolve(LAUNCHER_EXE), "old")
@@ -146,7 +144,7 @@ class LauncherUpdateTest {
 
     @Test fun declinedReplacementOnlyDiscardsVerifiedStaging() {
         val bytes = image()
-        val staged = transfer(bytes) { uri -> Reply(uri, 200, bytes) }.run(noMeter) {}
+        val staged = transfer { uri -> Reply(uri, 200, bytes) }.run(noMeter) {}
         val hash = releaseHash(Files.readAllBytes(staged.parent.resolve(UPDATE_MANIFEST)))
         val user = Files.writeString(parent.resolve("launcher.properties"), "user")
         LauncherReplacement.discard(LauncherUpdateStatus.Ready(latest, staged, hash), parent)
@@ -156,7 +154,7 @@ class LauncherUpdateTest {
 
     @Test fun failedReplacementRollsBack() {
         val bytes = image()
-        val staged = transfer(bytes) { uri -> Reply(uri, 200, bytes) }.run(noMeter) {}.parent
+        val staged = transfer { uri -> Reply(uri, 200, bytes) }.run(noMeter) {}.parent
         val hash = releaseHash(Files.readAllBytes(staged.resolve(UPDATE_MANIFEST)))
         val old = Files.writeString(parent.resolve(LAUNCHER_EXE), "old")
         val cfg = Files.writeString(Files.createDirectories(parent.resolve("app")).resolve("VIctoryLauncher.cfg"), "prev")
@@ -171,7 +169,7 @@ class LauncherUpdateTest {
 
     @Test fun modifiedStagedFileIsRejectedBeforeReplacingAnyLiveFile() {
         val bytes = image()
-        val staged = transfer(bytes) { uri -> Reply(uri, 200, bytes) }.run(noMeter) {}.parent
+        val staged = transfer { uri -> Reply(uri, 200, bytes) }.run(noMeter) {}.parent
         val hash = releaseHash(Files.readAllBytes(staged.resolve(UPDATE_MANIFEST)))
         val old = Files.writeString(parent.resolve(LAUNCHER_EXE), "old")
         Files.writeString(staged.resolve(LAUNCHER_EXE), "tampered")
@@ -179,119 +177,53 @@ class LauncherUpdateTest {
         assertEquals("old", Files.readString(old))
     }
 
-    @Test fun proxyChecksumCanAuthorizeUpdateWhenOnlyProxyIsReachable() {
-        val bytes = image()
-        val digest = releaseHash(bytes)
-        val sum = "$digest  VIctoryLauncher-v$latest-windows-x64.zip\n".toByteArray()
-        val attempts = mutableListOf<Pair<String, String>>()
-        val status = LauncherUpdates.check(parent, current) { uri ->
-            val requested = uri.path.substringAfterLast('/')
-            attempts += uri.host to requested
-            when {
-                uri.host != "gh-proxy.com" -> Reply(uri, 503, byteArrayOf())
-                requested == "latest" -> Reply(uri, 200, meta(latest, null))
-                requested == "SHA256SUMS.txt" -> Reply(uri, 200, sum)
-                else -> error("Unexpected request: $uri")
-            }
-        }
-        val offer = assertIs<LauncherUpdateStatus.Available>(status)
-        assertTrue(offer.candidate.proxyChecksum)
-        assertEquals(digest, offer.candidate.digest)
-        assertEquals(listOf("api.github.com" to "latest", "gh-proxy.com" to "latest", "api.github.com" to "v$latest",
-            "github.com" to "SHA256SUMS.txt", "github.com" to "SHA256SUMS", "gh-proxy.com" to "SHA256SUMS.txt"), attempts)
-        val downloads = mutableListOf<String>()
-        val job = LauncherUpdateImage(offer.candidate).transfer(parent, state) { uri ->
-            downloads += uri.host
-            Reply(uri, if (uri.host == "github.com") 503 else 200, bytes)
+    @Test fun mirrorFirstReadsOnlyLatestAndThePortableZipEvenWithMismatchedDigests() {
+        val hits = mutableListOf<URI>()
+        val stale = "0".repeat(64)
+        val offer = assertIs<LauncherUpdateStatus.Available>(
+            LauncherUpdates.check(parent, current, DownloadPriority.MIRROR) { uri ->
+                hits += uri
+                Reply(uri, 200, meta(latest, stale, sumsDigest = stale))
+            })
+        val job = LauncherUpdateImage(offer.candidate).transfer(parent, state, DownloadPriority.MIRROR) { uri ->
+            hits += uri
+            Reply(uri, 200, image())
         }
         assertTrue(Files.isRegularFile(job.run(noMeter) {}))
-        assertEquals(listOf("github.com", "gh-proxy.com"), downloads)
+        assertEquals(listOf("gh-proxy.com", "gh-proxy.com"), hits.map { it.host })
+        assertEquals(listOf("latest", "VIctoryLauncher-v$latest-windows-x64.zip"), hits.map { it.path.substringAfterLast('/') })
     }
 
-    @Test fun officialChecksumOverridesProxyMetadataAndCanPinAMirroredManifest() {
-        val official = "ac".repeat(32)
-        val sum = "$official  VIctoryLauncher-v$latest-windows-x64.zip\n".toByteArray()
-        val proxy = "bd".repeat(32)
-        val direct = LauncherUpdates.check(parent, current) { uri ->
-            when {
-                uri.host == "api.github.com" -> Reply(uri, 503, byteArrayOf())
-                uri.host == "gh-proxy.com" && uri.path.endsWith("/latest") -> Reply(uri, 200, meta(latest, proxy))
-                uri.host == "github.com" && uri.path.endsWith("/SHA256SUMS.txt") -> Reply(uri, 200, sum)
-                else -> error("Unexpected request: $uri")
-            }
-        }
-        assertIs<LauncherUpdateStatus.Available>(direct).candidate.let {
-            assertEquals(official, it.digest); assertFalse(it.proxyChecksum)
-        }
-        for (tamper in listOf(false, true)) {
-            val check = { LauncherUpdates.check(parent, current) { uri ->
-                when {
-                    uri.host == "api.github.com" -> Reply(uri, 200, meta(latest, null, sumsDigest = releaseHash(sum)))
-                    uri.host == "github.com" -> Reply(uri, 503, byteArrayOf())
-                    uri.path.endsWith("/latest") -> Reply(uri, 200, meta(latest, proxy))
-                    uri.path.endsWith("/SHA256SUMS.txt") -> Reply(uri, 200, if (tamper) sum + 0.toByte() else sum)
-                    else -> error("Unexpected request: $uri")
-                }
-            } }
-            if (tamper) assertFailsWith<ReleaseSourcesExhausted> { check() }
-            else assertIs<LauncherUpdateStatus.Available>(check()).candidate.let {
-                assertEquals(official, it.digest); assertFalse(it.proxyChecksum)
-            }
-        }
-    }
-
-    @Test fun malformedGitHubAssetListsRetryBothSourcesBeforeNetdisk() {
-        val asset = "VIctoryLauncher-v$latest-windows-x64.zip"
-        val disk = FakeCloud(mapOf(CloudPackage.LAUNCHER to listOf(listOf(FakeCloud.Entry(asset)))))
-        val hosts = mutableListOf<String>()
-        val offer = assertIs<LauncherUpdateStatus.Available>(LauncherUpdates.check(parent, current, disk.source) { uri ->
-            hosts += uri.host
-            val badList = if (uri.host == "api.github.com") "{}" else "[null]"
-            Reply(uri, 200, """{"tag_name":"v$latest","draft":false,"prerelease":false,"assets":$badList}""".toByteArray())
-        })
-        assertEquals(listOf("api.github.com", "gh-proxy.com"), hosts)
-        assertTrue(offer.candidate.fromCloud)
-        assertEquals(listOf("file"), disk.calls)
-    }
-
-    @Test fun preferredMirrorMetadataDoesNotOverrideAnOfficialDigest() {
-        val digest = releaseHash(image())
+    @Test fun metadataFallbackNeedsNoChecksumRequestOrOfficialFollowup() {
         val hits = mutableListOf<String>()
-        val offer = LauncherUpdates.check(parent, current, priority = DownloadPriority.MIRROR) { uri ->
-            hits += uri.host + ":" + uri.path.substringAfterLast('/')
-            when (uri.host) {
-                "gh-proxy.com" -> Reply(uri, 200, meta(latest, "0".repeat(64)))
-                "api.github.com" -> Reply(uri, 200, meta(latest, digest))
-                else -> error("Unexpected checksum request")
+        val result = LauncherUpdates.check(parent, current) { uri ->
+            assertTrue(uri.path.endsWith("/releases/latest"))
+            hits += uri.host
+            Reply(uri, if (uri.host == "api.github.com") 503 else 200, meta(latest, null))
+        }
+        assertEquals(latest, assertIs<LauncherUpdateStatus.Available>(result).candidate.version)
+        assertEquals(listOf("api.github.com", "gh-proxy.com"), hits)
+    }
+
+    @Test fun malformedMetadataStopsAfterTwoCyclesAndNeverOffersAnAmbiguousZip() {
+        val name = "VIctoryLauncher-v$latest-windows-x64.zip"
+        val asset = """{"name":"$name","state":"uploaded"}"""
+        for (assets in listOf("null", "[null]", "[$asset,$asset]", """[{"name":"$name","state":"new"}]""")) {
+            val hits = mutableListOf<String>()
+            val meta = """{"tag_name":"v$latest","draft":false,"prerelease":false,"assets":$assets}"""
+            assertFailsWith<ReleaseSourcesExhausted> {
+                LauncherUpdates.check(parent, current) { uri ->
+                    hits += uri.host
+                    Reply(uri, 200, meta.toByteArray())
+                }
             }
+            assertEquals(List(2) { listOf("api.github.com", "gh-proxy.com") }.flatten(), hits)
         }
-        assertIs<LauncherUpdateStatus.Available>(offer)
-        assertEquals(digest, offer.candidate.digest)
-        assertFalse(offer.candidate.proxyChecksum)
-        assertEquals(listOf("gh-proxy.com:latest", "api.github.com:v$latest"), hits)
     }
 
-    @Test fun launcherDownloadUsesNetdiskInsideTheFirstCycle() {
-        val bytes = image()
-        val asset = "VIctoryLauncher-v$latest-windows-x64.zip"
-        val disk = FakeCloud(mapOf(CloudPackage.LAUNCHER to listOf(listOf(FakeCloud.Entry(asset)))), bytes)
-        val offer = assertIs<LauncherUpdateStatus.Available>(discover(meta(latest, releaseHash(bytes))))
-        val attempts = mutableListOf<String>()
-        val job = LauncherUpdateImage(offer.candidate).transfer(parent, state, cloud = disk.source) { uri ->
-            assertTrue(disk.calls.isEmpty())
-            attempts += uri.host
-            Reply(uri, 503, byteArrayOf())
-        }
-        val installed = job.run(noMeter) {}
-        assertEquals(parent, installed.parent.parent)
-        assertTrue(Files.notExists(installed.parent.resolve("launcher.properties")))
-        assertEquals(listOf("github.com", "gh-proxy.com"), attempts)
-        assertEquals(listOf("file", "url", "download"), disk.calls)
-    }
-
-    @Test fun hashMismatchUsesMirrorOnceAndChecksSameOfficialDigest() {
+    @Test fun invalidZipHeaderUsesMirrorOnce() {
         val bytes = image(); val attempts = mutableListOf<String>()
-        val job = transfer(bytes) { uri ->
+        val job = transfer { uri ->
             attempts += uri.host
             Reply(uri, 200, if (uri.host == "github.com") byteArrayOf(42) else bytes)
         }
@@ -299,41 +231,38 @@ class LauncherUpdateTest {
         assertEquals(listOf("github.com", "gh-proxy.com"), attempts)
     }
 
-    @Test fun launcherRetriesFromThePreferredSourceAfterNetdiskFails() {
+    @Test fun launcherRetriesFromThePreferredSourceAfterBothRoutesFail() {
         val bytes = image()
-        val asset = "VIctoryLauncher-v$latest-windows-x64.zip"
-        val disk = FakeCloud(mapOf(CloudPackage.LAUNCHER to listOf(listOf(FakeCloud.Entry(asset)))), bytes).apply { truncated = true }
         val attempts = mutableListOf<String>()
-        disk.onRequest = { if (it == "file") attempts += "yp.shapi.vip" }
-        val offer = assertIs<LauncherUpdateStatus.Available>(discover(meta(latest, releaseHash(bytes))))
-        val job = LauncherUpdateImage(offer.candidate).transfer(parent, state, cloud = disk.source, priority = DownloadPriority.MIRROR) { uri ->
+        val offer = assertIs<LauncherUpdateStatus.Available>(discover(meta(latest, null)))
+        val job = LauncherUpdateImage(offer.candidate).transfer(parent, state, priority = DownloadPriority.MIRROR) { uri ->
             attempts += uri.host
-            Reply(uri, if (attempts.size == 4) 200 else 503, bytes)
+            Reply(uri, if (attempts.size == 3) 200 else 503, bytes)
         }
         val control = noMeter
         assertTrue(Files.isRegularFile(job.run(control) {}))
         assertTrue(control.keepsPartialProgress)
-        assertEquals(listOf("gh-proxy.com", "github.com", "yp.shapi.vip", "gh-proxy.com"), attempts)
+        assertEquals(listOf("gh-proxy.com", "github.com", "gh-proxy.com"), attempts)
     }
 
     @Test fun bothGitHubRoutesFailInBothCyclesAndPublishNothing() {
         val attempts = mutableListOf<String>()
-        val job = transfer(image()) { uri -> attempts += uri.host; Reply(uri, if (uri.host == "github.com") 503 else 200, byteArrayOf(42)) }
+        val job = transfer { uri -> attempts += uri.host; Reply(uri, if (uri.host == "github.com") 503 else 200, byteArrayOf(42)) }
         val control = noMeter
         val e = assertFailsWith<ReleaseSourcesExhausted> { job.run(control) {} }
         assertEquals(List(2) { listOf("github.com", "gh-proxy.com") }.flatten(), attempts)
         assertContains(e.message.orEmpty(), "已尝试 2 轮")
         assertContains(e.message.orEmpty(), "503")
-        assertContains(e.message.orEmpty(), "SHA-256")
+        assertContains(e.message.orEmpty(), "格式错误")
         assertFalse(control.committed)
         assertTrue(Files.notExists(parent.resolve("VIctoryLauncher-v1.10.0")))
         job.cancel(true) {}
     }
 
-    @Test fun trustedDigestAloneDoesNotPublishTheWrongOrUserConfiguredImage() {
+    @Test fun wrongVersionOrUserConfiguredImageIsNeverPublished() {
         for (bytes in listOf(image(version = current), image(extra = "VIctoryLauncher/launcher.properties"),
             image(extra = "outside.txt"), zip(mapOf(exePath to byteArrayOf(17))))) {
-            val job = transfer(bytes) { uri ->
+            val job = transfer { uri ->
                 assertEquals("github.com", uri.host) // extraction failure isn't retried over the network
                 Reply(uri, 200, bytes)
             }

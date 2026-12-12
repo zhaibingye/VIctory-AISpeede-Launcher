@@ -75,7 +75,7 @@ class LauncherHandoffTest {
     }
 
     @Test fun completionExposesPublishedPathEvenWhenSavingSelectionFails() {
-        val published = Path.of("synthetic").resolve(ENGINE)
+        val published = Path.of("synthetic").resolve(DarnerAdapter.binary)
         val entered = CountDownLatch(1); val publish = CountDownLatch(1); val applied = CountDownLatch(1)
         val center = edt { DownloadCenter({}) }
         val job = object : ManagedTransfer {

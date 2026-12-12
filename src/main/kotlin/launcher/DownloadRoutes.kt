@@ -6,10 +6,9 @@ import java.util.Locale
 
 internal const val RELEASE_ROUNDS = 2 // initial cycle + one full retry
 internal const val RELEASE_RANGE_WORKERS = 8
-internal const val MANUAL_DOWNLOAD_URL = "https://pan.quark.cn/s/792d4495a8e0"
 
 internal enum class ReleaseSource(val title: String, val proxy: Boolean = false) {
-    GITHUB("GitHub 官方"), MIRROR("gh-proxy.com", true), CLOUD(CLOUD_SOURCE_LABEL)
+    GITHUB("GitHub 官方"), MIRROR("gh-proxy.com", true)
 }
 
 internal enum class DownloadPriority(val key: String, val label: String) {
@@ -20,13 +19,10 @@ internal enum class DownloadPriority(val key: String, val label: String) {
     fun resolved(zone: String = ZoneId.systemDefault().id): DownloadPriority =
         if (this != AUTO) this else if (zone.lowercase(Locale.ROOT) in beijing) MIRROR else GITHUB
 
-    fun sources(withCloud: Boolean): List<ReleaseSource> {
-        val github = if (resolved() == MIRROR) listOf(ReleaseSource.MIRROR, ReleaseSource.GITHUB)
-            else listOf(ReleaseSource.GITHUB, ReleaseSource.MIRROR)
-        return if (withCloud) github + ReleaseSource.CLOUD else github
-    }
+    fun sources() = if (resolved() == MIRROR) listOf(ReleaseSource.MIRROR, ReleaseSource.GITHUB)
+        else listOf(ReleaseSource.GITHUB, ReleaseSource.MIRROR)
 
-    fun describe() = sources(true).joinToString(" → ") { it.title }
+    fun describe() = sources().joinToString(" → ") { it.title }
 
     companion object {
         // Windows "China Standard Time" normally maps to Asia/Shanghai in the JDK.

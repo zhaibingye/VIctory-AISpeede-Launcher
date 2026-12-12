@@ -4,19 +4,6 @@ package launcher
 import java.nio.file.Files
 import java.nio.file.Path
 
-internal enum class LaunchMode(val afterFiles: String) {
-    DIRECT("启动游戏"),
-    PRECOMPILE("预编译着色器后启动游戏");
-
-    fun shaderArguments(gameExe: Path): List<String>? {
-        if (this == DIRECT) return null
-        require(gameExe.isAbsolute) { "预编译需要游戏入口的绝对路径。" }
-        val folder = checkNotNull(gameExe.normalize().parent)
-        require(folder != folder.root) { "请将游戏放在独立文件夹；着色器预编译不会扫描整个磁盘。" }
-        return listOf("shaders", folder.toString())
-    }
-}
-
 /** File-presence gate only: never load the DLL or infer a GPU's Shader Model from it. */
 internal class SystemD3D12 private constructor(val dll: Path?, val present: Boolean) {
     val issue: String? get() = if (present) null else
