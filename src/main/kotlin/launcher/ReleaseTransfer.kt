@@ -6,7 +6,6 @@ import java.io.InputStream
 import java.net.URI
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
-import java.nio.charset.StandardCharsets.UTF_8
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
@@ -44,9 +43,7 @@ internal class ReleaseTransfer(private val release: Release, destination: Path, 
     private val index = ReleaseIndex(stateHome.toAbsolutePath().normalize(), root, release,
         if (launcher == null) ReleaseWorkspaceKind.ENGINE else ReleaseWorkspaceKind.LAUNCHER)
     private val version: Path get() {
-        launcher?.let { return it.update.target(root) }
-        val slug = release.tag.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(64)
-        return root.resolve("version-$slug-${releaseHash(release.tag.toByteArray(UTF_8)).take(16)}")
+        return launcher?.staging(root) ?: engineDirectory(root, release.tag)
     }
 
     private val cloudOnly get() = launcher?.update?.fromCloud ?: release.fromCloud
@@ -105,7 +102,8 @@ internal class ReleaseTransfer(private val release: Release, destination: Path, 
 
     private fun stageCloud(w: ReleaseWorkspace, control: TransferControl, source: CloudReleaseSource, detail: String): StagedArchive {
         val product = if (launcher == null) CloudPackage.TRANSLATOR else CloudPackage.LAUNCHER
-        val label = "$detail · 不查 SHA-256"
+        val pin = launcher?.update?.digest
+        val label = if (pin == null) "$detail · 不查 SHA-256" else "$detail · 校验 SHA-256"
         control.restartOnResume()
         control.report(TransferMeter(release.name, "连接下载源", detail = label))
         val asset = source.matching(product, release, control)
@@ -125,7 +123,16 @@ internal class ReleaseTransfer(private val release: Release, destination: Path, 
         try {
             w.check(file, false)
             releaseCheck(lease.size() == asset.size) { "网盘 ZIP 的本地长度已变化。" }
-            return StagedArchive(file, lease, label, shaChecked = false)
+            if (pin != null) {
+                val digest = MessageDigest.getInstance("SHA-256")
+                val buf = ByteBuffer.allocate(256 * 1024)
+                while (lease.read(buf) >= 0) {
+                    control.checkpoint()
+                    buf.flip(); digest.update(buf); buf.clear()
+                }
+                releaseCheck(HexFormat.of().formatHex(digest.digest()) == pin) { "备用网盘启动器 SHA-256 不匹配" }
+            }
+            return StagedArchive(file, lease, label, shaChecked = pin != null)
         } catch (t: Throwable) { lease.close(); throw t }
     }
 

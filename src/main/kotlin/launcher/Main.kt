@@ -13,6 +13,18 @@ import java.util.Locale
 import javax.swing.JOptionPane
 import javax.swing.UIManager
 
+private const val BASE_WIDTH = 1280
+private const val BASE_HEIGHT = 720
+
+/** AWT reports the work area in logical units, already adjusted for Windows DPI and the taskbar. */
+internal fun initialWindowSize(workWidth: Int, workHeight: Int): Dimension {
+    val fit = minOf(1.25, workWidth * 0.90 / BASE_WIDTH, workHeight * 0.90 / BASE_HEIGHT)
+    // Round down in 2.5% steps (32 × 18) to preserve 16:9 and avoid tiny size changes.
+    val stepsPerUnit = 40
+    val steps = (fit * stepsPerUnit).toInt().coerceAtLeast(1)
+    return Dimension(BASE_WIDTH * steps / stepsPerUnit, BASE_HEIGHT * steps / stepsPerUnit)
+}
+
 fun main() {
     Locale.setDefault(Locale.SIMPLIFIED_CHINESE)
     val library = try {
@@ -26,9 +38,12 @@ fun main() {
             val host = HostDialogs()
             LauncherState(library, host) { exitApplication() }
         }
-        val screen = remember { GraphicsEnvironment.getLocalGraphicsEnvironment().maximumWindowBounds }
-        val windowState = rememberWindowState(position=WindowPosition(Alignment.Center),
-            width=minOf(1130,screen.width).dp, height=minOf(820,screen.height).dp)
+        val initial = remember {
+            val work = GraphicsEnvironment.getLocalGraphicsEnvironment().maximumWindowBounds
+            initialWindowSize(work.width, work.height)
+        }
+        val windowState = rememberWindowState(position = WindowPosition(Alignment.Center),
+            width = initial.width.dp, height = initial.height.dp)
         Window(onCloseRequest=app::requestClose, state=windowState, icon=launcherIcon(), title="VIctory AISpeede  ·  启动器", onPreviewKeyEvent={ e ->
             if (e.type == KeyEventType.KeyDown && e.isAltPressed && !e.isCtrlPressed) {
                 val index=listOf(Key.One,Key.Two,Key.Three,Key.Four).indexOf(e.key)
@@ -37,7 +52,7 @@ fun main() {
         }) {
             DisposableEffect(window) {
                 app.dialogs.owner=window as AwtWindow
-                window.minimumSize=Dimension(minOf(560,screen.width),minOf(420,screen.height))
+                window.minimumSize = Dimension(minOf(560, initial.width), minOf(420, initial.height))
                 onDispose { app.dialogs.owner=null; app.dispose() }
             }
             LaunchedEffect(app) { app.start() }

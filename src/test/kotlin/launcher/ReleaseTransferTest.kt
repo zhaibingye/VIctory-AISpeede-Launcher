@@ -132,6 +132,18 @@ class ReleaseTransferTest {
         check(ranges == List(2) { "bytes=$retained-" })
     }
 
+    @Test fun historyOnlyOffersPublishedDownloadableVersionsAndKeepsTheirChecksums() {
+        fun entry(tag: String, day: Int, zip: String = "app-win64.zip") =
+            """{"id":$day,"draft":false,"prerelease":${day == 2},"tag_name":"$tag","published_at":"2026-01-0${day}T00:00:00Z",
+                "assets":[{"name":"$zip","state":"uploaded","digest":"sha256:${day.toString().repeat(64)}"}]}"""
+        val page = listOf(entry("one", 1), entry("two", 2), entry("one", 1), entry("source", 3, "src.zip"),
+            """{"draft":true}""").joinToString(",", "[", "]")
+        val versions = Releases.history({}, null) { uri -> Reply(uri, 200, page.byteInputStream(), emptyMap()) }
+        check(versions.map { it.tag } == listOf("two", "one"))
+        check(versions.first().prerelease && !versions.last().prerelease)
+        check(versions.last().officialProof?.digest == "1".repeat(64))
+    }
+
     @Test fun retryReadsAllPagesFromTheNewSourceInsteadOfMixingHistories() {
         fun release(tag: String, time: String) = """{"id":1,"draft":false,"prerelease":true,"tag_name":"$tag","published_at":"$time",
             "assets":[{"name":"fixture-win64.zip","state":"uploaded"}]}"""

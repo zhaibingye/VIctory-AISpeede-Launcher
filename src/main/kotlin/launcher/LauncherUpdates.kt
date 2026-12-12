@@ -3,9 +3,6 @@ package launcher
 
 import java.io.IOException
 import java.net.URI
-import java.nio.channels.Channels
-import java.nio.file.Files
-import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.util.jar.JarFile
 import javax.net.ssl.HttpsURLConnection
@@ -31,8 +28,7 @@ internal sealed interface LauncherUpdateStatus {
     data object Checking : LauncherUpdateStatus
     data class NoUpdate(val latest: LauncherVersion, val running: LauncherVersion, val fromCloud: Boolean = false) : LauncherUpdateStatus
     data class Available(val candidate: LauncherUpdates.Candidate, val target: Path) : LauncherUpdateStatus
-    data class DestinationOccupied(val target: Path) : LauncherUpdateStatus
-    data class Installed(val version: LauncherVersion, val exe: Path) : LauncherUpdateStatus
+    data class Ready(val version: LauncherVersion, val staged: Path, val manifestHash: String) : LauncherUpdateStatus
     data class Failed(val detail: String) : LauncherUpdateStatus
 
     val message: String get() = when (this) {
@@ -44,8 +40,7 @@ internal sealed interface LauncherUpdateStatus {
             else -> "GitHub 最新正式版为 v$latest；当前版本更高，不会降级。"
         }
         is Available -> "发现新版 v${candidate.version}。校验值来源：${candidate.checksumSource}。是否下载安装，由你决定。"
-        is DestinationOccupied -> "更新目标已存在或无法访问，不会覆盖。请检查：\n$target"
-        is Installed -> "启动器 v$version 已安装。退出旧版后可打开新版。"
+        is Ready -> "新版 v$version 已就绪。确认后将退出并在当前目录更新。"
         is Failed -> "检查启动器更新失败：$detail。请稍后重试。"
     }
 }
@@ -65,10 +60,8 @@ internal object LauncherUpdates {
             proxyChecksum -> "gh-proxy.com"
             else -> "GitHub 官方"
         }
-        val folder get() = "VIctoryLauncher-v$version"
         val release get() = Release("v$version", false, assetName(version))
         val url get() = assetUrl(version, release.name)
-        fun target(parent: Path): Path = parent.toAbsolutePath().normalize().resolve(folder)
     }
 
     private data class Latest(val version: LauncherVersion, val proof: ReleaseProof?)
@@ -131,17 +124,18 @@ internal object LauncherUpdates {
         }
     }
 
-    private fun offer(parent: Path, candidate: Candidate): LauncherUpdateStatus {
-        val target = candidate.target(parent)
-        // A directory is not proof of an installed package. Never offer to adopt or replace it.
-        return if (Files.notExists(target, NOFOLLOW_LINKS)) LauncherUpdateStatus.Available(candidate, target)
-        else LauncherUpdateStatus.DestinationOccupied(target)
-    }
+    private fun offer(parent: Path, candidate: Candidate) =
+        LauncherUpdateStatus.Available(candidate, parent.toAbsolutePath().normalize())
 }
 
-/** File preparation happens within the verified package's staging generation, not inside the running app. */
-internal class LauncherUpdateImage(val update: LauncherUpdates.Candidate, private val settings: ByteArray) {
-    fun prepare(w: ReleaseWorkspace, stage: Path, dirs: Set<Path>, files: MutableSet<Path>): Path {
+/** The verified image is temporary. Only the post-exit helper can change live program files. */
+internal class LauncherUpdateImage(val update: LauncherUpdates.Candidate) {
+    private val stageName = ".vlu-${java.util.UUID.randomUUID()}"
+    fun staging(root: Path): Path = root.resolve(stageName)
+    lateinit var manifestHash: String
+        private set
+
+    fun prepare(w: ReleaseWorkspace, stage: Path, dirs: Set<Path>, files: MutableSet<Path>, hashes: Map<Path, String>): Path {
         val image = stage.resolve("VIctoryLauncher")
         releaseCheck(dirs.none { it.parent == stage && it != image } && files.all { it.startsWith(image) }) {
             "启动器便携包必须只包含 VIctoryLauncher 目录。"
@@ -158,10 +152,18 @@ internal class LauncherUpdateImage(val update: LauncherUpdates.Candidate, privat
             }
             releaseCheck(version == update.version.toString()) { "便携包内的启动器版本与 GitHub 标签不一致。" }
         }
-        val preferences = image.resolve("launcher.properties")
-        releaseCheck(preferences !in files && preferences !in dirs) { "启动器便携包不可包含预置用户配置。" }
-        Channels.newOutputStream(w.writer(preferences, create = true)).use { it.write(settings) }
-        files.add(preferences)
+        val manifest = files.sorted().joinToString("\n") { file ->
+            val rel = image.relativize(file)
+            releaseCheck(if (rel.nameCount == 1) rel.toString() in setOf(LAUNCHER_EXE, "LICENSE", "NOTICE.txt", "PUBLIC-PACKAGE.txt")
+                else rel.getName(0).toString() in setOf("app", "runtime", "tools", "third-party-notices")) {
+                "启动器包包含非程序文件：$rel"
+            }
+            "${hashes.getValue(file)} $rel"
+        }.toByteArray()
+        val plan = image.resolve(UPDATE_MANIFEST)
+        java.nio.channels.Channels.newOutputStream(w.writer(plan, create = true)).use { it.write(manifest) }
+        files.add(plan)
+        manifestHash = releaseHash(manifest)
         return image
     }
 

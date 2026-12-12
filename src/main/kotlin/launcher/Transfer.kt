@@ -6,7 +6,8 @@ import java.util.concurrent.CancellationException
 
 /** A null measurement is unknown, not zero or complete. Independent streams have distinct names. */
 internal data class TransferMeter(val name: String, val phase: String, val done: Long? = null,
-    val total: Long? = null, val bytesPerSecond: Long? = null, val etaSeconds: Long? = null, val detail: String = "")
+    val total: Long? = null, val bytesPerSecond: Long? = null, val etaSeconds: Long? = null, val detail: String = "",
+    val uploadBytesPerSecond: Long? = null)
 internal enum class TransferStop { PAUSE, KEEP, PURGE }
 internal class TransferInterrupted(val reason: TransferStop) : CancellationException(reason.name)
 

@@ -249,9 +249,12 @@ internal class TorrentPartsSession(private val q: TorrentSession, private val o:
                 if (parts.plan()[item.part] != mode || !step(item, mode, snapshot[item])) safe = false
             }
             val now = parts.plan(); o.persistParts(now)
-            if (frames.values.all { it.verified != null } && parts.freezeIf { modes -> modes.all { it == TorrentIntent.READY } })
-                return frames.mapValues { it.value.verified!! }
-            val work = now.values.any { it == TorrentIntent.DOWNLOAD } || now.values.all { it == TorrentIntent.READY } ||
+            val verified = frames.filterValues { it.verified != null }
+            if (parts.finishable() && now.all { (part, mode) ->
+                    mode == TorrentIntent.OMITTED || verified.keys.any { it.part == part }
+                } && parts.freezeIf { parts.plan() == now && parts.finishable() })
+                return verified.mapValues { it.value.verified!! }
+            val work = now.values.any { it == TorrentIntent.DOWNLOAD } || parts.finishable() ||
                 now.any { (part, mode) -> (mode.cleaning || mode == TorrentIntent.PAUSING) && !parts.blocked(part) }
             if (!work) throw PairDormant() // close also quiesces failed or still-stopping rows
             if (!resumed && safe && now == plan) { active(); q.resumeSession(); resumed = true }

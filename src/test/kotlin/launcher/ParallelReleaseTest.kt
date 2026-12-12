@@ -125,7 +125,7 @@ class ParallelReleaseTest {
         })
         val server = Server(image)
         val update = LauncherUpdates.Candidate(version, releaseHash(image), false)
-        val job = LauncherUpdateImage(update, byteArrayOf()).transfer(root.resolve("portable"), root.resolve("state"),
+        val job = LauncherUpdateImage(update).transfer(root.resolve("portable"), root.resolve("state"),
             priority = DownloadPriority.MIRROR, open = server::open)
         assertContentEquals(payload, Files.readAllBytes(job.run(TransferControl({})) {}))
         checkEightRanges(server, image.size, "gh-proxy.com")

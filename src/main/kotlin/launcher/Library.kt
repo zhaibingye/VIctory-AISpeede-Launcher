@@ -2,14 +2,12 @@
 package launcher
 
 import java.io.IOException
-import java.io.StringWriter
 import java.nio.file.*
 import java.util.Properties
 
 internal const val ENGINE = "victory.exe"
 internal const val GAME = "game_scarlett_master.exe"
 internal const val ORIGINAL_AUTHOR = "烨染霜华"
-internal const val GUIDE_SEEN = "guideSeen"
 internal const val DOWNLOAD_PRIORITY = "downloadPriority"
 internal const val REPOSITORY = "https://github.com/zhaibingye/VIctory-AISpeede"
 internal val local: Path = Path.of(requireNotNull(System.getenv("LOCALAPPDATA")))
@@ -22,8 +20,7 @@ internal fun executable(path: Path?, name: String) = path != null && path.isAbso
     path.fileName?.toString().equals(name, true) && Files.isRegularFile(path)
 
 /** Portable preferences live next to VIctoryLauncher.exe. Per-user torrent state stays private. */
-internal class Library {
-    private val file = installDir.resolve("launcher.properties")
+internal class Library(private val file: Path = installDir.resolve("launcher.properties")) {
     private val p = Properties().apply {
         val legacy = stateDir.resolve(file.fileName)
         if (Files.notExists(file, LinkOption.NOFOLLOW_LINKS) && Files.isRegularFile(legacy)) {
@@ -54,15 +51,6 @@ internal class Library {
     val game get() = pathFrom(get("game"))
     val destination get() = pathFrom(get("destination"))?.takeIf { Files.isDirectory(it) } ?: installDir
     val ready get() = executable(engine, ENGINE) && executable(game, GAME)
-
-    /** Captured on the EDT when the user approves an update; never copies private task state. */
-    fun portableSettings(): ByteArray {
-        val props = Properties()
-        for (key in listOf("engine", "game", "destination", GUIDE_SEEN, DOWNLOAD_PRIORITY) + options.map { it.key }) {
-            p.getProperty(key)?.let { props.setProperty(key, it) }
-        }
-        return StringWriter().also { props.store(it, "VIctoryLauncher") }.toString().toByteArray(Charsets.UTF_8)
-    }
 
     fun set(key: String, value: String) {
         if (get(key) == value) return

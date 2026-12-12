@@ -21,7 +21,6 @@ class LauncherUpdateTest {
     private val exePath = "VIctoryLauncher/$LAUNCHER_EXE"
     private val state get() = root.resolve("state")
     private val parent get() = root.resolve("portable")
-    private val settings = "# settings\nconsole=series-x\n".toByteArray()
     private val noMeter get() = TransferControl({})
 
     private class Reply(uri: URI, val status: Int, val bytes: ByteArray) : HttpsURLConnection(uri.toURL()) {
@@ -64,7 +63,7 @@ class LauncherUpdateTest {
     }
     private fun transfer(bytes: ByteArray, open: (URI) -> HttpsURLConnection): ManagedTransfer {
         val candidate = assertIs<LauncherUpdateStatus.Available>(discover(meta(latest, releaseHash(bytes)))).candidate
-        return LauncherUpdateImage(candidate, settings).transfer(parent, state, open = open)
+        return LauncherUpdateImage(candidate).transfer(parent, state, open = open)
     }
 
     @Test fun numericOrderAndOnlyNewerStablePortableAssetCanAuthorizeUpdate() {
@@ -95,26 +94,89 @@ class LauncherUpdateTest {
         val bytes = image(extra = notice); val attempts = mutableListOf<String>()
         val job = transfer(bytes) { uri -> attempts += uri.host; Reply(uri, 200, bytes) }
         val result = job.run(noMeter) {}
-        assertEquals(parent.resolve("VIctoryLauncher-v1.10.0/$LAUNCHER_EXE"), result)
+        assertEquals(parent, result.parent.parent)
+        assertTrue(result.parent.fileName.toString().startsWith(".vlu-"))
+        assertEquals(LAUNCHER_EXE, result.fileName.toString())
         assertEquals(listOf("github.com"), attempts)
         assertEquals("old executable", Files.readString(old.resolve(LAUNCHER_EXE)))
         assertEquals("old settings", Files.readString(old.resolve("launcher.properties")))
-        assertContentEquals(settings, Files.readAllBytes(result.parent.resolve("launcher.properties")))
+        assertFalse(Files.exists(result.parent.resolve("launcher.properties")))
         assertTrue(Files.exists(result.parent.resolve("runtime/lib/modules")))
         assertEquals("foreign", Files.readString(result.parent.resolve(notice.substringAfter('/'))))
         assertFailsWith<IOException> { job.run(noMeter) {} }
         job.cancel(true) {}
         assertTrue(Files.exists(result))
         assertEquals(listOf("github.com"), attempts)
-        // Rechecking after reopening the old launcher must not advertise another installation.
-        assertEquals(LauncherUpdateStatus.DestinationOccupied(result.parent), discover(meta(latest, releaseHash(bytes))))
+        assertEquals(parent, assertIs<LauncherUpdateStatus.Available>(discover(meta(latest, releaseHash(bytes)))).target)
     }
 
-    @Test fun conflictingTargetIsNotAdoptedOrOffered() {
+    @Test fun unrelatedVersionDirectoryNeverControlsInPlaceUpdates() {
         Files.createDirectories(parent)
         val target = Files.writeString(parent.resolve("VIctoryLauncher-v1.10.0"), "user file, not an install")
-        assertEquals(LauncherUpdateStatus.DestinationOccupied(target), discover(meta(latest, "12".repeat(32))))
+        assertEquals(parent, assertIs<LauncherUpdateStatus.Available>(discover(meta(latest, "12".repeat(32)))).target)
         assertEquals("user file, not an install", Files.readString(target))
+    }
+
+    // Exercise the real Windows helper against inert files, without the process handoff or restart.
+    private fun replace(stage: Path, hash: String): Int {
+        val shell = Path.of(System.getenv("SystemRoot")).resolve("System32/WindowsPowerShell/v1.0/powershell.exe")
+        val helper = LauncherReplacement.command(shell, stage, hash, state, 0)
+        val args = helper.command()
+        args[args.lastIndex] = args.last().substringBefore("# Process handoff") + "\nReplace-Launcher"
+        val process = helper.redirectErrorStream(true).start()
+        process.inputStream.use { it.transferTo(java.io.OutputStream.nullOutputStream()) }
+        return process.waitFor()
+    }
+
+    @Test fun replaceUpdatesInPlaceAndPreservesPreferencesAndExtraFiles() {
+        val bytes = image()
+        val staged = transfer(bytes) { uri -> Reply(uri, 200, bytes) }.run(noMeter) {}.parent
+        val hash = releaseHash(Files.readAllBytes(staged.resolve(UPDATE_MANIFEST)))
+        val user = Files.writeString(parent.resolve("launcher.properties"), "my settings")
+        val old = Files.writeString(parent.resolve(LAUNCHER_EXE), "old")
+        val game = Files.writeString(parent.resolve("game.data"), "personal")
+        val other = Files.writeString(Files.createDirectories(parent.resolve("tools")).resolve("other"), "not part of the package")
+        assertEquals(0, replace(staged, hash))
+        assertEquals("inert $LAUNCHER_EXE", Files.readString(old))
+        assertEquals("my settings", Files.readString(user))
+        assertEquals("personal", Files.readString(game))
+        assertEquals("not part of the package", Files.readString(other))
+        assertTrue(Files.notExists(staged))
+    }
+
+    @Test fun declinedReplacementOnlyDiscardsVerifiedStaging() {
+        val bytes = image()
+        val staged = transfer(bytes) { uri -> Reply(uri, 200, bytes) }.run(noMeter) {}
+        val hash = releaseHash(Files.readAllBytes(staged.parent.resolve(UPDATE_MANIFEST)))
+        val user = Files.writeString(parent.resolve("launcher.properties"), "user")
+        LauncherReplacement.discard(LauncherUpdateStatus.Ready(latest, staged, hash), parent)
+        assertTrue(Files.notExists(staged.parent))
+        assertEquals("user", Files.readString(user))
+    }
+
+    @Test fun failedReplacementRollsBack() {
+        val bytes = image()
+        val staged = transfer(bytes) { uri -> Reply(uri, 200, bytes) }.run(noMeter) {}.parent
+        val hash = releaseHash(Files.readAllBytes(staged.resolve(UPDATE_MANIFEST)))
+        val old = Files.writeString(parent.resolve(LAUNCHER_EXE), "old")
+        val cfg = Files.writeString(Files.createDirectories(parent.resolve("app")).resolve("VIctoryLauncher.cfg"), "prev")
+        val blocked = Files.createDirectories(parent.resolve("tools/qbittorrent.exe"))
+        assertNotEquals(0, replace(staged, hash))
+        assertEquals("prev", Files.readString(cfg))
+        assertEquals("old", Files.readString(old))
+        assertTrue(Files.notExists(parent.resolve("app/launcher.jar")))
+        assertTrue(Files.isRegularFile(staged.resolve("app/launcher.jar")))
+        assertTrue(Files.isDirectory(blocked))
+    }
+
+    @Test fun modifiedStagedFileIsRejectedBeforeReplacingAnyLiveFile() {
+        val bytes = image()
+        val staged = transfer(bytes) { uri -> Reply(uri, 200, bytes) }.run(noMeter) {}.parent
+        val hash = releaseHash(Files.readAllBytes(staged.resolve(UPDATE_MANIFEST)))
+        val old = Files.writeString(parent.resolve(LAUNCHER_EXE), "old")
+        Files.writeString(staged.resolve(LAUNCHER_EXE), "tampered")
+        assertNotEquals(0, replace(staged, hash))
+        assertEquals("old", Files.readString(old))
     }
 
     @Test fun proxyChecksumCanAuthorizeUpdateWhenOnlyProxyIsReachable() {
@@ -138,7 +200,7 @@ class LauncherUpdateTest {
         assertEquals(listOf("api.github.com" to "latest", "gh-proxy.com" to "latest", "api.github.com" to "v$latest",
             "github.com" to "SHA256SUMS.txt", "github.com" to "SHA256SUMS", "gh-proxy.com" to "SHA256SUMS.txt"), attempts)
         val downloads = mutableListOf<String>()
-        val job = LauncherUpdateImage(offer.candidate, settings).transfer(parent, state) { uri ->
+        val job = LauncherUpdateImage(offer.candidate).transfer(parent, state) { uri ->
             downloads += uri.host
             Reply(uri, if (uri.host == "github.com") 503 else 200, bytes)
         }
@@ -213,16 +275,16 @@ class LauncherUpdateTest {
         val bytes = image()
         val asset = "VIctoryLauncher-v$latest-windows-x64.zip"
         val disk = FakeCloud(mapOf(CloudPackage.LAUNCHER to listOf(listOf(FakeCloud.Entry(asset)))), bytes)
-        val offer = assertIs<LauncherUpdateStatus.Available>(discover(meta(latest, "0".repeat(64))))
+        val offer = assertIs<LauncherUpdateStatus.Available>(discover(meta(latest, releaseHash(bytes))))
         val attempts = mutableListOf<String>()
-        val job = LauncherUpdateImage(offer.candidate, settings).transfer(parent, state, cloud = disk.source) { uri ->
+        val job = LauncherUpdateImage(offer.candidate).transfer(parent, state, cloud = disk.source) { uri ->
             assertTrue(disk.calls.isEmpty())
             attempts += uri.host
             Reply(uri, 503, byteArrayOf())
         }
         val installed = job.run(noMeter) {}
-        assertEquals(parent.resolve("VIctoryLauncher-v$latest/$LAUNCHER_EXE"), installed)
-        assertContentEquals(settings, Files.readAllBytes(installed.parent.resolve("launcher.properties")))
+        assertEquals(parent, installed.parent.parent)
+        assertTrue(Files.notExists(installed.parent.resolve("launcher.properties")))
         assertEquals(listOf("github.com", "gh-proxy.com"), attempts)
         assertEquals(listOf("file", "url", "download"), disk.calls)
     }
@@ -244,7 +306,7 @@ class LauncherUpdateTest {
         val attempts = mutableListOf<String>()
         disk.onRequest = { if (it == "file") attempts += "yp.shapi.vip" }
         val offer = assertIs<LauncherUpdateStatus.Available>(discover(meta(latest, releaseHash(bytes))))
-        val job = LauncherUpdateImage(offer.candidate, settings).transfer(parent, state, cloud = disk.source, priority = DownloadPriority.MIRROR) { uri ->
+        val job = LauncherUpdateImage(offer.candidate).transfer(parent, state, cloud = disk.source, priority = DownloadPriority.MIRROR) { uri ->
             attempts += uri.host
             Reply(uri, if (attempts.size == 4) 200 else 503, bytes)
         }

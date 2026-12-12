@@ -21,11 +21,13 @@ class Torrents internal constructor(val tools: Path, val state: Path, gameHash: 
     private val openSession: (Path, Path, String, () -> Unit) -> TorrentSession) : AutoCloseable {
     constructor(tools: Path, state: Path) : this(tools, state, openSession = TorrentClient.Companion::start)
     companion object {
-        fun withUploadLimit(tools: Path, state: Path, uploadMiB: Int): Torrents {
-            require(uploadMiB in 1..2047)
-            return Torrents(tools, state) { exe, job, id, active -> TorrentClient.startWithLimit(exe, job, id, uploadMiB, active) }
+        fun withLimits(tools: Path, state: Path, uploadMiB: Int, downloadMiB: Int): Torrents {
+            require(uploadMiB in 1..2047 && downloadMiB in 0..2047)
+            return Torrents(tools, state) { exe, job, id, active -> TorrentClient.startWithLimits(exe, job, id, uploadMiB, downloadMiB, active) }
         }
     }
+    @Volatile internal var retainedZip: Path? = null
+        private set
     @Volatile private var closed = false
     @Volatile private var live: TorrentSession? = null
     override fun close() { closed = true; live?.close() }
@@ -35,18 +37,23 @@ class Torrents internal constructor(val tools: Path, val state: Path, gameHash: 
     init { require(gameHash != archiveHash && listOf(gameHash, archiveHash).all { it.matches(Regex("[0-9a-f]{40}")) }) }
     private val pair = listOf(game, archive)
 
-    internal fun transfer(destination: Path): SplitTransfer = Job(destination.toAbsolutePath().normalize())
+    internal fun transfer(destination: Path, requested: Set<SeedPart>? = null, programDir: Path? = null): SplitTransfer {
+        require(requested == null || requested.isNotEmpty())
+        require(programDir == null || requested == setOf(SeedPart.ARCHIVE))
+        return Job(destination.toAbsolutePath().normalize(), requested, programDir)
+    }
     fun install(destination: Path, log: (String) -> Unit): Path = transfer(destination).run(TransferControl({}), log)
 
-    private inner class Job(val dest: Path) : SplitTransfer {
-        private val parts = TorrentParts()
+    private inner class Job(val dest: Path, requested: Set<SeedPart>?, val programDir: Path?) : SplitTransfer {
+        private val parts = TorrentParts(requested, programDir != null)
+        val standalone get() = programDir != null
         override fun partStates() = parts.states()
         override fun requestPart(part: SeedPart, action: PartAction) = parts.request(part, action)
         private val ticket = UUID.randomUUID().toString()
         private var attached = false
         private val home = state.toAbsolutePath().normalize().resolve("torrent-install-v2")
         private val final = dest.resolve(game.name)
-        private val key = SeedInstall.key(dest)
+        private val key = SeedInstall.key(dest) + if (standalone) "-program" else ""
         private val record = home.resolve("$key.json")
 
         private fun <T> locked(body: () -> T): T {
@@ -63,7 +70,8 @@ class Torrents internal constructor(val tools: Path, val state: Path, gameHash: 
             // Bind its ledger and persist that intent even when this attempt starts pre-paused.
             if (!attached) active()
             TorrentFiles.directories(dest)
-            if (Files.notExists(record, NOFOLLOW_LINKS) && Files.exists(final, NOFOLLOW_LINKS)) {
+            if (programDir != null) checkProgramDirectory(programDir)
+            if (!standalone && Files.notExists(record, NOFOLLOW_LINKS) && Files.exists(final, NOFOLLOW_LINKS)) {
                 // Read-only compatibility with completed v1 installations. Never adopt a legacy partial tree.
                 val legacy = home.resolveSibling("torrent-install-v1").resolve("$key.id")
                 require(Files.exists(legacy, NOFOLLOW_LINKS)) { "Destination already exists: $final" }
@@ -75,7 +83,7 @@ class Torrents internal constructor(val tools: Path, val state: Path, gameHash: 
             var o = TorrentOwnership.open(record, dest, ticket)
             require(!attached || o.ticket == ticket) { "A different task owns this destination" }
             o.ticket = ticket; o.save(); attached = true
-            if (Files.exists(final, NOFOLLOW_LINKS)) {
+            if (!standalone && Files.exists(final, NOFOLLOW_LINKS)) {
                 val result = installed(final, o.id); control.beginCommit()
                 cleanPublished(o, result, log); return@locked result
             }
@@ -109,7 +117,7 @@ class Torrents internal constructor(val tools: Path, val state: Path, gameHash: 
                     }
                 }
                 val plan = parts.plan()
-                if (!plan.values.all { it == TorrentIntent.READY } && plan.none { (p, m) -> !parts.blocked(p) &&
+                if (!parts.finishable() && plan.none { (p, m) -> !parts.blocked(p) &&
                         (m == TorrentIntent.DOWNLOAD || m.cleaning || m == TorrentIntent.PAUSING) }) throw PairDormant()
                 // Before loading ANY fastresume, check both complete trees, including configuration.
                 try { o.preserveLegacyLocks(log); o.verify(::active); active(); o.compactProfile() }
@@ -140,11 +148,36 @@ class Torrents internal constructor(val tools: Path, val state: Path, gameHash: 
                     } finally { try { q.close() } finally { live = null } }
                 } finally { requireClientStopped(o.job); o.freezeEngine() }
                 active()
+                if (archive !in entries) {
+                    val files = entries.getValue(game)
+                    val folder = o.work.resolve(game.folder)
+                    val top = files.first().rel.getName(0)
+                    val root = if (files.all { it.rel.nameCount > 1 && it.rel.startsWith(top) }) folder.resolve(top) else folder
+                    o.verify(::active, listOf(folder))
+                    o.persistParts(parts.plan()); active(); control.beginCommit()
+                    log("游戏文件已就绪：$root。下载游戏主程序后将自动组装。")
+                    return@locked root
+                }
                 val zip = entries.getValue(archive).singleOrNull { it.rel.fileName.toString().equals(archive.name, true) }
                     ?: throw IOException("Missing or ambiguous ${archive.name}")
                 val original = o.work.resolve(archive.folder).resolve(zip.rel)
                 FileChannel.open(TorrentFiles.file(original), READ, NOFOLLOW_LINKS, ExtendedOpenOption.NOSHARE_WRITE, ExtendedOpenOption.NOSHARE_DELETE).use {
                     o.fingerprint(original)
+                    if (game !in entries) {
+                        o.persistParts(parts.plan())
+                        retainedZip = original
+                        log("原始游戏主程序 ZIP 已保留：$original")
+                        if (programDir == null) {
+                            active(); control.beginCommit()
+                            return@locked original
+                        }
+                        val rel = try {
+                            TorrentPayload.assemble(o, o.work.resolve(game.folder), emptyList(), original, ::active, control::report)
+                        } finally { o.save() }
+                        o.verify(::active, listOf(o.image), requireComplete = true)
+                        require(installed(o.image, o.id) == o.image.resolve(rel))
+                        return@locked publishProgram(o, programDir, rel, control, log)
+                    }
                     log("两个下载均已通过分片与文件检查，正在组装安装文件。")
                     val exe = try {
                         TorrentPayload.assemble(o, o.work.resolve(game.folder), entries.getValue(game), original, ::active, control::report)
@@ -184,7 +217,7 @@ class Torrents internal constructor(val tools: Path, val state: Path, gameHash: 
                 // Close the acceptance window BEFORE the final save; even a shutdown checkpoint
                 // racing the last UI command cannot discard an accepted scoped cleanup.
                 parts.enable(false)
-                if (!terminal) { o.persistParts(parts.plan()); if (!o.sealed) parts.enable(true) }
+                if (!terminal) { o.persistParts(parts.plan()); if (!o.sealed && !control.committed) parts.enable(true) }
             }
         }
 
@@ -202,7 +235,7 @@ class Torrents internal constructor(val tools: Path, val state: Path, gameHash: 
                 if (Files.notExists(record, NOFOLLOW_LINKS)) return@locked
                 val o = TorrentOwnership.open(record, dest, ticket)
                 require(o.ticket == ticket) { "Another task owns this workspace; no files removed" }
-                if (o.sealed || !Files.notExists(final, NOFOLLOW_LINKS)) { log("已发布的安装与原始 ZIP 均已保留。"); return@locked }
+                if (o.sealed || (!standalone && !Files.notExists(final, NOFOLLOW_LINKS))) { log("已发布的安装与原始 ZIP 均已保留。"); return@locked }
                 requireClientStopped(o.job); o.requireSeedClientsStopped() // offline, never start a client for cleanup
                 removeAssets(o, purge, log)
                 if (purge) Files.delete(TorrentFiles.file(record))
@@ -349,5 +382,5 @@ internal fun torrentMeter(name: String, row: JsonObject): TransferMeter {
     }
     fun number(key: String) = row[key]?.takeUnless { it.isJsonNull }?.asLong?.takeIf { it >= 0 }
     return TransferMeter(name, phase, if (meta) number("completed") else null, if (meta) number("size") else null,
-        number("dlspeed"), if (meta) number("eta")?.takeIf { it < 8640000 } else null, status)
+        number("dlspeed"), if (meta) number("eta")?.takeIf { it < 8640000 } else null, status, number("upspeed"))
 }

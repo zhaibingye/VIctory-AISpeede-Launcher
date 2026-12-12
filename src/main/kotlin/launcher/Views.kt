@@ -28,22 +28,25 @@ private data class Destination(val label:String,val icon:Mark,val code:String)
 private val destinations=mapOf(Section.HOME to Destination("启动",Mark.PLAY,"LAUNCH"),Section.DOWNLOADS to Destination("下载",Mark.DOWN,"LIBRARY"),
     Section.DATA to Destination("数据管理",Mark.FOLDER,"STORAGE"),Section.ABOUT to Destination("关于",Mark.INFO,"PROJECT"))
 @Composable internal fun LauncherView(app:LauncherState) {
-    val positions=Section.entries.associateWith { key(it) { rememberScrollState() } }
+    val subpage = when (app.page) {
+        Section.HOME -> app.launchTab
+        Section.DOWNLOADS -> app.downloadTab
+        else -> null
+    }
+    val pos = key(app.page, subpage) { rememberScrollState() }
     var donation by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(app.guideStep, app.page) {
-        if (app.guideStep != null && app.page == Section.HOME) positions.getValue(Section.HOME).scrollTo(0)
-    }
-    LaunchedEffect(app.downloadCenterRequest) {
-        if (app.page == Section.DOWNLOADS) positions.getValue(Section.DOWNLOADS).scrollTo(0)
-    }
     BoxWithConstraints(Modifier.fillMaxSize().background(CanvasBg)) {
         val compact=maxWidth < 860.dp
         Row(Modifier.fillMaxSize()) {
             SideRail(app,compact); VerticalDivider(color=Line)
             Column(Modifier.weight(1f).fillMaxHeight()) {
+                when (app.page) {
+                    Section.HOME -> PageTabs(LaunchTab.entries.map { it.title }, app.launchTab.ordinal) { app.launchTab = LaunchTab.entries[it] }
+                    Section.DOWNLOADS -> PageTabs(DownloadTab.entries.map { it.title }, app.downloadTab.ordinal) { app.downloadTab = DownloadTab.entries[it] }
+                    else -> Unit
+                }
                 Box(Modifier.weight(1f).fillMaxWidth()) {
-                    val pos=positions.getValue(app.page)
-                    key(app.page) {
+                    key(app.page, subpage) {
                         Column(Modifier.fillMaxSize().verticalScroll(pos).padding(horizontal=if(compact) 16.dp else 24.dp,vertical=20.dp),verticalArrangement=Arrangement.spacedBy(14.dp)) {
                             when(app.page) {
                                 Section.HOME -> LaunchPage(app)
@@ -61,7 +64,7 @@ private val destinations=mapOf(Section.HOME to Destination("启动",Mark.PLAY,"L
                     if(app.busy!=null || preparing != null) CircularProgressIndicator(Modifier.size(15.dp),strokeWidth=2.dp)
                     else Box(Modifier.size(8.dp).background(if(app.status.startsWith("未完成")) Color(0xFFB44B32) else Accent,CircleShape))
                     Text(preparing ?: app.status,Modifier.weight(1f),color=Muted,fontSize=13.sp,lineHeight=18.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
-                    if (app.canCancelPrecompile && app.page != Section.HOME)
+                    if (app.canCancelPrecompile && subpage != LaunchTab.START)
                         TextButton(onClick=app::cancelPrecompile) { Text("取消预编译") }
                     else if (preparing != null) TextButton(onClick=app::cancelAutomaticLaunch) { Text("取消自动启动") }
                     TaskCenterLink(app, app::showDownloadCenter)
@@ -73,11 +76,22 @@ private val destinations=mapOf(Section.HOME to Destination("启动",Mark.PLAY,"L
     if(app.showLogs) LogDialog(app)
     donation?.let { PaymentDialog(it) { donation=null } }
 }
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable private fun PageTabs(titles: List<String>, selected: Int, onSelect: (Int) -> Unit) {
+    SecondaryTabRow(selectedTabIndex = selected, containerColor = Paper, contentColor = Accent) {
+        titles.forEachIndexed { index, title ->
+            Tab(selected = index == selected, onClick = { onSelect(index) },
+                selectedContentColor = Accent, unselectedContentColor = Muted,
+                text = { Text(title, fontSize = 15.sp, fontWeight = if (index == selected) FontWeight.Bold else FontWeight.Normal) })
+        }
+    }
+}
+
 @Composable private fun TaskCenterLink(app:LauncherState,open:()->Unit) {
     val count by remember(app) { derivedStateOf { app.downloads.rows.size } }
-    if(count>0 || app.lookup) TextButton(onClick=open) {
+    if(count>0) TextButton(onClick=open) {
         Symbol(Mark.DOWN,Modifier.size(16.dp)); Spacer(Modifier.width(5.dp))
-        Text(if(count>0) "下载中心 · $count" else "下载中心")
+        Text("下载进度 · $count")
     }
 }
 @Composable private fun SideRail(app:LauncherState,compact:Boolean) {

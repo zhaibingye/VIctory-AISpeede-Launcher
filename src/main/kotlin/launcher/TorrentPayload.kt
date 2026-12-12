@@ -18,7 +18,7 @@ internal object TorrentPayload {
         val image = o.image
         require(Files.notExists(image, NOFOLLOW_LINKS)) { "Staging image already exists: $image" }
         o.mkdir(image)
-        val top = entries.first().rel.getName(0)
+        val top = entries.firstOrNull()?.rel?.getName(0) ?: Path.of("")
         val wrapped = entries.all { active(); it.rel.nameCount > 1 && it.rel.getName(0) == top }
         val base = entries.associateBy { active(); if (wrapped) top.relativize(it.rel) else it.rel }
         val roots = base.keys.filter { it.fileName.toString().equals(EXE, true) }

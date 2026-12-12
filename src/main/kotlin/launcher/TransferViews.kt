@@ -18,11 +18,7 @@ import kotlin.math.floor
 @Composable internal fun DownloadTasks(app: LauncherState) {
     val rows = app.downloads.rows
     Panel("传输任务", Mark.DOWN, "${rows.size} 项") {
-        if (app.lookup) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
-            Body("正在按来源顺序检查转译器版本……")
-        }
-        if (rows.isEmpty()) Body("暂无传输任务。可在下方导入已有文件，或选择要下载的内容。")
+        if (rows.isEmpty()) Body("暂无下载任务。请在「下载列表」选择要下载的内容。")
         for (row in rows) key(row.kind) { TransferCard(row, app) }
     }
 }
@@ -40,7 +36,6 @@ private val DownloadPhase.label: String get() = when (this) {
 private val DownloadKind.service: String get() = when (this) {
     DownloadKind.ENGINE -> "GitHub Releases"
     DownloadKind.GAME -> "qBittorrent EE"
-    DownloadKind.DLSS -> "转译器 · get-dlss"
     DownloadKind.LAUNCHER -> "启动器 · GitHub Releases"
 }
 
@@ -65,7 +60,10 @@ private val DownloadKind.service: String get() = when (this) {
             Body(row.message, color = if (row.phase == DownloadPhase.FAILED) MaterialTheme.colorScheme.error else Ink)
         }
         val game = row.kind == DownloadKind.GAME
-        if (game) Tiles(SeedPart.entries, 680.dp) { part ->
+        if (game && row.canDismiss && installed != null) {
+            SelectionContainer { Body("保存位置：$installed") }
+        }
+        if (game) Tiles(SeedPart.entries.filter { row.parts[it]?.omitted != true }, 680.dp) { part ->
             val state = row.parts[part]
             val live = running && (!row.split || (state?.running == true && !state.pending && !state.removed)) &&
                 row.meters.none { it.name == "安装文件" }
@@ -99,15 +97,12 @@ private val DownloadKind.service: String get() = when (this) {
         }
         if (!row.managed && running) Body("此任务由外部服务执行，无法在启动器内暂停或取消。")
         TransferActions(row, app)
-        if (row.sourcesExhausted && row.kind in setOf(DownloadKind.ENGINE, DownloadKind.LAUNCHER)) {
-            ManualDownloadFallback(app, launcher = row.kind == DownloadKind.LAUNCHER)
-        }
     }
 }
 
 @Composable internal fun ManualDownloadFallback(app: LauncherState, launcher: Boolean) {
-    val instructions = if (launcher) "下载完整 Windows x64 便携包，解压到新目录。退出旧版后再打开新版。"
-        else "下载转译器 ZIP，完整解压后在「本地文件」导入 victory.exe。"
+    val instructions = if (launcher) "请先退出启动器，再将完整 Windows x64 便携包中的程序文件解压到原目录，保留个人配置。"
+        else "下载转译器 ZIP，完整解压后在「启动」页选择 victory.exe。"
     Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp), color = Mist) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Text("自动来源不可用？", color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
@@ -125,24 +120,22 @@ private val DownloadKind.service: String get() = when (this) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 IconTile(Mark.CHECK)
                 Column(Modifier.weight(1f)) {
-                    Eyebrow("下载、解压和安装均已完成")
+                    Eyebrow(if (launcher) "下载与校验已完成" else "下载、解压和安装均已完成")
                     Text(row.title, color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                 }
                 Surface(color = Paper, shape = RoundedCornerShape(50)) {
-                    Text("已安装", Modifier.padding(horizontal = 10.dp, vertical = 4.dp), color = Accent, fontSize = 12.sp)
+                    Text(if (launcher) "待更新" else "已安装", Modifier.padding(horizontal = 10.dp, vertical = 4.dp), color = Accent, fontSize = 12.sp)
                 }
             }
-            SelectionContainer { Body(exe.toString(), color = Ink) }
+            SelectionContainer { Body(if (launcher) row.target else exe.toString(), color = Ink) }
             Body(when {
-                launcher -> "旧版与用户数据未改动。请退出当前启动器，再从新版目录打开 $LAUNCHER_EXE。"
+                launcher -> "请前往「下载列表 → 启动器」确认覆盖更新并重启。"
                 selected -> "此版本已选用，可返回启动台。"
                 else -> "此版本已保存，当前选用的转译器未更改。"
             })
             row.completion?.warning?.let { Body(it, color = MaterialTheme.colorScheme.error) }
             Actions {
-                if (launcher) {
-                    Action("打开新版目录", { app.openNewLauncherFolder(exe) }, enabled = !app.downloads.closing, primary = true, symbol = Mark.FOLDER)
-                } else {
+                if (!launcher) {
                     Action(if (selected) "返回启动台" else "选用并返回启动台", { app.useCompletedEngine(exe) },
                         enabled = !app.downloads.closing, primary = true, symbol = Mark.PLAY)
                     Action("打开安装目录", { app.openCompletedEngine(exe) }, enabled = !app.downloads.closing, symbol = Mark.FOLDER)
@@ -233,6 +226,7 @@ private val PartAction.label: String get() = when (this) {
             val transferring = running && (!payload || meter.phase == "下载")
             val speed = meter.bytesPerSecond?.takeIf { transferring && it >= 0 }
             Body("速度 ${if (speed == null) "—" else "${formatBytes(speed)}/s"}")
+            if (payload) meter.uploadBytesPerSecond?.takeIf { transferring }?.let { Body("上传 ${formatBytes(it)}/s") }
             Body("剩余 ${formatDuration(meter.etaSeconds?.takeIf { transferring })}")
         }
         if (meter.detail.isNotBlank()) SelectionContainer { Body(meter.detail) }

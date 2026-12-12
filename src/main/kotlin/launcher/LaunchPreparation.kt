@@ -4,8 +4,6 @@ package launcher
 import java.nio.file.Files
 import java.nio.file.Path
 
-internal enum class GuideStep { SYSTEM, FILES, CONTROLS }
-
 internal enum class LaunchMode(val afterFiles: String) {
     DIRECT("启动游戏"),
     PRECOMPILE("预编译着色器后启动游戏");
@@ -41,10 +39,10 @@ internal data class LaunchFiles(val engine: Path?, val game: Path?) {
         (engine != null && engine != current.engine) || (game != null && game != current.game)
 }
 
-internal fun launchFileNames(kinds: Set<DownloadKind>): String = kinds.joinToString("与") {
+internal fun launchFileNames(kinds: Set<DownloadKind>, programOnly: Boolean = false): String = kinds.joinToString("与") {
     when (it) {
         DownloadKind.ENGINE -> "转译器"
-        DownloadKind.GAME -> "游戏本体"
+        DownloadKind.GAME -> if (programOnly) "游戏主程序" else "游戏文件与主程序"
         else -> error("Not a launch file: $it")
     }
 }
@@ -75,7 +73,9 @@ internal class LaunchFilePlan(val original: LaunchFiles) {
                     return LaunchFileStep.Blocked(if (row.message.isBlank()) message else "$message\n${row.message}")
                 }
                 else -> {
-                    if (kind in watched) return LaunchFileStep.Blocked(
+                    val partial = kind == DownloadKind.GAME && row?.phase == DownloadPhase.DONE &&
+                        row.parts.values.any { it.omitted } && row.installedPath?.fileName?.toString()?.equals(GAME, true) == false
+                    if (kind in watched && !partial) return LaunchFileStep.Blocked(
                         "${launchFileNames(setOf(kind))}的任务已结束，但没有可用的入口文件。请核对下载记录或手动选择文件。")
                     start.add(kind)
                 }

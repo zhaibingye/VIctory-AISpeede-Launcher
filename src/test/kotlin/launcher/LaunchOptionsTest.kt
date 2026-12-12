@@ -53,22 +53,24 @@ class LaunchOptionsTest {
     }
 
     private fun report(name: String, vendor: String = "10DE", hags: String = "on", sm: Int? = 0x66, flags: Int = 0): GpuReport {
-        val unavailable = ComponentFiles(null, emptyList())
         val gpu = RenderGpu(name, "0000000000000001", "PCI\\VEN_${vendor}&DEV_1234&SUBSYS_00000000&REV_00", flags, sm, hags)
-        return GpuReport(gpu, null, GraphicsFiles(unavailable, unavailable, unavailable, unavailable))
+        return GpuReport(gpu, null)
     }
 
     @Test fun defaultGraphicsDoNotBlockLaunchOnShaderModelOrProbeFailure() {
         val low = report("GeForce RTX 5090", sm = 0x65)
         val unknown = report("unknown", sm = null)
-        val failed = GpuReport(null, "probe failed", unknown.files)
+        val failed = GpuReport(null, "probe failed")
         for (r in listOf(null, low, unknown, failed, report("software", flags = 2))) {
             assertNull(Graphics.review(r, "default", "default"))
             assertNull(Graphics.review(r, "off", "auto"))
         }
         // A hand-selected feature still checks its own requirements, not the OS gate.
         assertNull(Graphics.review(low, "dlss", "default"))
-        assertTrue(assertNotNull(Graphics.review(unknown, "fsr", "default")).contains("FidelityFX"))
+        assertNull(Graphics.review(unknown, "fsr", "default"))
+        assertTrue(assertNotNull(Graphics.review(report("AMD Radeon", "1002"), "dlss", "default")).contains("DLSS"))
+        assertEquals("6.5", low.gpu?.smText)
+        assertEquals("≥6.6", report("GeForce RTX 5090").gpu?.smText)
     }
 
     private fun dlssMultipliers(report: GpuReport?) = FrameGeneration.entries

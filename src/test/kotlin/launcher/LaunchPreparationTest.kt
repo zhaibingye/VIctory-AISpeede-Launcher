@@ -81,6 +81,17 @@ class LaunchPreparationTest {
             listOf(row(GAME, DownloadPhase.DONE), row(ENGINE, DownloadPhase.DONE))))
     }
 
+    @Test fun completedSinglePartCanRequestTheOtherButNeverRetriesAnUnappliedExe() {
+        val plan = LaunchFilePlan(engineOnly)
+        plan.watch(GAME)
+        val archiveOnly = row(GAME, DownloadPhase.DONE).copy(
+            parts = mapOf(SeedPart.GAME to PartState("未选择", emptySet(), omitted = true)),
+            completion = DownloadCompletion(Path.of(SeedInstall.ZIP)))
+        assertEquals(LaunchFileStep.Pending(setOf(GAME)), plan.next(engineOnly, listOf(archiveOnly)))
+        val unapplied = archiveOnly.copy(completion = DownloadCompletion(game))
+        assertIs<LaunchFileStep.Blocked>(plan.next(engineOnly, listOf(unapplied)))
+    }
+
     @Test fun pausedFailedCancelledOrUnappliedInstallDoesNotSpawnAnotherJob() {
         for (phase in listOf(DownloadPhase.PAUSING, DownloadPhase.PAUSED, DownloadPhase.FAILED, DownloadPhase.CANCELLING)) {
             assertIs<LaunchFileStep.Blocked>(LaunchFilePlan(gameOnly).next(gameOnly, listOf(row(ENGINE, phase))))

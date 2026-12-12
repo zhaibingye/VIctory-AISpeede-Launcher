@@ -5,15 +5,16 @@ VIctoryLauncher · Windows x64 完整便携版
 2. 打开 VIctoryLauncher 目录，双击 VIctoryLauncher.exe。无需管理员权限，也无需
    下载或安装 Java、7-Zip、qBittorrent、Qt 或 Visual C++ 运行库。此版本没有首次
    准备下载器步骤。请保留 tools 中的 EXE、DLL、qt.conf 和完整 plugins 子目录。
-3. 使用已有文件：在「下载中心 → 本地文件」分别选择 victory.exe 与
-   game_scarlett_master.exe 或其所在目录。游戏入口须与完整的游戏数据放在一起；
-   在「启动台」选择「启动游戏」。启动器启动时会检查转译器发布信息及设备；
-   即使不能联网，也可导入已有文件。ZIP 本身不包含转译器、游戏、驱动或种子任务。
+3. 在「启动」页选择本地转译器版本，或手动选择 victory.exe 与
+   game_scarlett_master.exe 或其所在目录。仅有游戏本体时，先选好程序目录，
+   再到「下载 → 下载列表」单独下载游戏主程序，完成后自动解压并保留原始 ZIP。
+   已有文件可离线导入。ZIP 本身不包含转译器、游戏、驱动或种子任务。
 4. 下载或自愿做种时，启动器使用随包的私有 qBittorrent Enhanced Edition
    5.3.1.10；不会借用系统安装的 qBittorrent。联网获取游戏/版本信息或传输数据
    仍需网络。只获取并分享你有权使用和分发的内容。
-5. 在「关于 → 启动器更新」手动检查正式版。确认后，下载并校验新版到相邻目录；
-   退出当前启动器后，再打开新版目录的 VIctoryLauncher.exe。
+5. 在「下载 → 下载列表」检查转译器和启动器更新。从 v1.3.0 开始，启动器下载并
+   校验新版后，选择「更新并重启」即可在当前目录更新，保留用户配置。更新时请
+   等待程序自动重新打开，不要手动重复启动。
 
 配置：launcher.properties 在使用时创建于启动器旁；私有任务状态位于
 %LOCALAPPDATA%\VIctoryLauncher。不要将已使用的便携目录重新打包分发。

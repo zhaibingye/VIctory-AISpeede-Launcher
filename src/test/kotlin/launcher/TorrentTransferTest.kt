@@ -35,6 +35,7 @@ class TorrentTransferTest {
         var brokenPieces = false
         var partial = true
         var added = 0
+        var expectedHashes = 2
         var leaveLocks = false
         val lockText = "2147483646\nqbittorrent\nfixture\nfixture-machine\n\n"
         fun dataLock(job: Path = checkNotNull(profile)) = qtSettingsLocks(job, id).single { it.fileName.toString() == "qBittorrent-data.ini.lock" }
@@ -62,6 +63,7 @@ class TorrentTransferTest {
             Files.createDirectories(dataLock(job).parent)
             val backup = Files.createDirectories(job.resolve("profile/qBittorrent_Victory${id.replace("-", "")}/data/BT_backup"))
             val present = hashes.filter { Files.exists(backup.resolve("$it.fastresume")) }.toMutableSet()
+            val ready = present.filter { Files.readString(backup.resolve("$it.fastresume")) == "ready" }.toSet()
             Files.writeString(job.resolve("control.json"), "{\"pid\":2147483646,\"started\":\"synthetic\"}")
             object : TorrentSession {
                 var resumed = false
@@ -75,15 +77,15 @@ class TorrentTransferTest {
                             check(present.add(hash)); added++
                             return "{\"added_torrent_ids\":[\"$hash\"],\"success_count\":1,\"pending_count\":0,\"failure_count\":0}"
                         }
-                        action == "transfer/resumeSession" -> { check(present.size == 2); resumed = true }
+                        action == "transfer/resumeSession" -> { check(present.size == expectedHashes); resumed = true }
                         action == "transfer/pauseSession" -> resumed = false
                         action == "torrents/info" -> return JsonArray().apply {
                             for ((i,h) in hashes.withIndex()) if (h in present) add(JsonObject().apply {
                                 addProperty("hash", h); addProperty("infohash_v1", h); addProperty("save_path", work.resolve(folders[i]).toString())
-                                addProperty("has_metadata", resumed && !preMetadata)
-                                val stopped = h in started && !partial
+                                addProperty("has_metadata", h in ready || resumed && !preMetadata)
+                                val stopped = h in ready || h in started && !partial
                                 val size = content(i).size
-                                addProperty("state", when { !resumed || preMetadata -> "metaDL"; h !in started -> "stoppedDL"; stopped -> "stoppedUP"; else -> "downloading" })
+                                addProperty("state", when { h in ready -> "stoppedUP"; !resumed || preMetadata -> "metaDL"; h !in started -> "stoppedDL"; stopped -> "stoppedUP"; else -> "downloading" })
                                 addProperty("size", size); addProperty("progress", if (stopped) 1.0 else 0.0)
                                 addProperty("completed", if (stopped) size else 5+i); addProperty("amount_left", if (stopped) 0 else size-5-i)
                                 addProperty("dlspeed", 100+i); addProperty("eta", 8+i)
@@ -108,8 +110,8 @@ class TorrentTransferTest {
                 override fun close() {
                     closes++
                     if (leaveLocks) for (lock in qtSettingsLocks(job, id)) Files.writeString(lock, lockText)
-                    present.forEach { Files.writeString(backup.resolve("$it.fastresume"), "synthetic") }
-                    if (retain) for ((i, meta) in listOf(info, zipInfo).withIndex()) if (i == 0 || !missingArchiveMeta)
+                    present.forEach { Files.writeString(backup.resolve("$it.fastresume"), if (it in ready || it in started && !partial) "ready" else "synthetic") }
+                    if (retain) for ((i, meta) in listOf(info, zipInfo).withIndex()) if (hashes[i] in present && (i == 0 || !missingArchiveMeta))
                         Files.write(backup.resolve("${hashes[i]}.torrent"), "d4:info".toByteArray() + meta + 'e'.code.toByte())
                 }
             }
@@ -123,6 +125,55 @@ class TorrentTransferTest {
         lateinit var control: TransferControl
         control = TransferControl({ if (predicate(it)) check(control.request(TransferStop.PAUSE)) })
         check(runCatching { job.run(control) {} }.exceptionOrNull() is TransferInterrupted)
+    }
+
+    @Test fun eachItemDownloadsAloneThenOnlyTheMissingHashIsAdded() {
+        for (first in SeedPart.entries) fixture(retain = true) {
+            partial = false
+            expectedHashes = 1
+            val job = torrents.transfer(dest, setOf(first))
+            val stored = job.run(TransferControl({})) {}
+            val other = SeedPart.entries.single { it != first }
+            check(added == 1 && job.partStates().getValue(other).omitted)
+            check(Files.notExists(work.resolve(folders[other.ordinal])))
+            if (first == SeedPart.GAME) check(Files.readAllBytes(stored.resolve("data.bin")).contentEquals(game))
+            else check(Files.readAllBytes(stored).contentEquals(zip))
+            expectedHashes = 2
+            val result = torrents.transfer(dest, setOf(other)).run(TransferControl({})) {}
+            check(added == 2 && Files.readAllBytes(result).contentEquals(exe))
+            check(Files.readAllBytes(result.resolveSibling("data.bin")).contentEquals(game))
+            check(SeedInstall.archivePath(root.resolve("state"), result) == work.resolve("archive/early_xmas.zip"))
+        }
+    }
+
+    @Test fun addingTheOtherPartToALiveSingleDownloadUsesOneSession() = fixture {
+        partial = false
+        expectedHashes = 1
+        val job = torrents.transfer(dest, setOf(SeedPart.GAME))
+        var requested = false
+        val result = job.run(TransferControl({ meter ->
+            if (!requested && meter.detail.contains("stoppedDL")) {
+                check(job.requestPart(SeedPart.ARCHIVE, PartAction.ADD))
+                requested = true
+            }
+        })) {}
+        check(requested && starts == 1 && added == 2 && Files.readAllBytes(result).contentEquals(exe))
+    }
+
+    @Test fun programOnlyExtractsIntoSelectedGameAndKeepsZipAndPreviousExe() = fixture {
+        partial = false
+        expectedHashes = 1
+        val dir = Files.createDirectory(root.resolve("我的 游戏"))
+        val user = Files.writeString(dir.resolve("user.txt"), "personal")
+        Files.writeString(dir.resolve(GAME), "old program")
+        val job = torrents.transfer(dest, setOf(SeedPart.ARCHIVE), dir)
+        val result = job.run(TransferControl({})) {}
+        check(added == 1 && result == dir.resolve(GAME))
+        check(torrents.retainedZip == work.resolve("archive/early_xmas.zip"))
+        check(Files.readAllBytes(result).contentEquals(exe))
+        check(Files.readString(user) == "personal" && Files.readString(dir.resolve("$GAME.$id.bak")) == "old program")
+        check(Files.readAllBytes(work.resolve("archive/early_xmas.zip")).contentEquals(zip))
+        check(Files.notExists(dir.resolve(TorrentPayload.RECEIPT)))
     }
 
     @Test fun pairedLiveMetricsPauseResumeAndCommit() = fixture {

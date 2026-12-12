@@ -261,7 +261,7 @@ class LauncherHandoffTest {
         try {
             edt {
                 assertTrue(center.start(DownloadKind.ENGINE, "zip", "test", job) { error("should not install") })
-                assertTrue(center.external(DownloadKind.DLSS, "DLSS", "test", { external.waitFor() }, {}))
+                assertTrue(center.external(DownloadKind.LAUNCHER, "external", "test", { external.waitFor() }, {}))
             }
             entered.waitFor(); edt { center.cancel(DownloadKind.ENGINE, true) }; cleaning.waitFor()
             edt {

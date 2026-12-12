@@ -26,6 +26,7 @@ internal fun extractRelease(w: ReleaseWorkspace, archive: Path, version: Path, c
     val files = hashSetOf<Path>()
     val entries = HashSet<String>()
     var exe: Path? = null
+    val hashes = mutableMapOf<Path, String>()
     w.check(archive, false)
     ZipFile(archive.toFile()).use { zip ->
         val headers = zip.fileHeaders
@@ -65,6 +66,7 @@ internal fun extractRelease(w: ReleaseWorkspace, archive: Path, version: Path, c
             val target = parent.resolve(parts.last())
             files.add(target)
             val crc = CRC32()
+            val hash = launcher?.let { java.security.MessageDigest.getInstance("SHA-256") }
             var size = 0L
             zip.getInputStream(header).use { input ->
                 Channels.newOutputStream(w.writer(target, create = true)).use { output ->
@@ -74,11 +76,12 @@ internal fun extractRelease(w: ReleaseWorkspace, archive: Path, version: Path, c
                         if (n < 0) break
                         size += n
                         releaseCheck(size <= header.uncompressedSize) { "ZIP entry larger than declared: $path" }
-                        output.write(buf, 0, n); crc.update(buf, 0, n); done += n; meter.update(done)
+                        output.write(buf, 0, n); hash?.update(buf, 0, n); crc.update(buf, 0, n); done += n; meter.update(done)
                     }
                 }
             }
             releaseCheck(size == header.uncompressedSize && crc.value == header.crc) { "Corrupt ZIP entry: $path" }
+            if (hash != null) hashes[target] = java.util.HexFormat.of().formatHex(hash.digest())
             if (launcher == null && parts.last().equals(ENGINE, ignoreCase = true)) {
                 releaseCheck(exe == null && size > 0) { "Ambiguous or empty victory.exe" }
                 exe = stage.relativize(target)
@@ -86,7 +89,7 @@ internal fun extractRelease(w: ReleaseWorkspace, archive: Path, version: Path, c
         }
         meter.update(done, finish = true)
     }
-    val image = launcher?.prepare(w, stage, dirs, files) ?: bundle
+    val image = launcher?.prepare(w, stage, dirs, files, hashes) ?: bundle
     val rel = if (launcher != null) Path.of(LAUNCHER_EXE)
         else Path.of("app").resolve(exe ?: throw IOException("No victory.exe in the verified archive"))
     control.report(TransferMeter(name, "发布安装", detail = source))

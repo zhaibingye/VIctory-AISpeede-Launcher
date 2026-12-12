@@ -69,33 +69,42 @@ object Releases {
     internal fun latest(log: (String) -> Unit, cloud: CloudReleaseSource?,
                         priority: DownloadPriority = DownloadPriority.GITHUB,
                         open: (URI) -> HttpsURLConnection = ::connect): Release =
+        history(log, cloud, priority, open).first()
+
+    internal fun history(log: (String) -> Unit, cloud: CloudReleaseSource?,
+                         priority: DownloadPriority = DownloadPriority.GITHUB,
+                         open: (URI) -> HttpsURLConnection = ::connect): List<Release> =
         cycleSources("获取转译器版本", priority.sources(cloud != null), log) { source, _, _ ->
-            if (source == ReleaseSource.CLOUD) checkNotNull(cloud).latest(CloudPackage.TRANSLATOR).release.also {
+            if (source == ReleaseSource.CLOUD) listOf(checkNotNull(cloud).latest(CloudPackage.TRANSLATOR).release.also {
                 it.fromCloud = true
                 log("备用网盘最新版：${it.tag} · ${it.name}")
-            } else latestFromGitHub(source.proxy, log, open)
+            }) else historyFromGitHub(source.proxy, log, open)
         }
 
     /** Each attempt reads a coherent list from one source: never combine pages from different caches. */
-    private fun latestFromGitHub(proxy: Boolean, log: (String) -> Unit, open: (URI) -> HttpsURLConnection): Release {
-        var newest: Published? = null
+    private fun historyFromGitHub(proxy: Boolean, log: (String) -> Unit, open: (URI) -> HttpsURLConnection): List<Release> {
+        val published = mutableListOf<Published>()
         for (page in 1..1000) {
-            val (count, candidate) = request("$API?per_page=100&page=$page", proxy, json = true, open = open) { bytes ->
+            val count = request("$API?per_page=100&page=$page", proxy, json = true, open = open) { bytes ->
                 parseJson(bytes) { json ->
                     val entries = json.asJsonArray
-                    val best = entries.asSequence().mapNotNull { entry ->
+                    for (entry in entries) {
                         val meta = entry.asJsonObject
-                        if (meta.githubFlag("draft") != false) return@mapNotNull null
-                        val published = meta.githubText("published_at") ?: return@mapNotNull null
-                        Published(Instant.parse(published), meta["id"].asLong, meta)
-                    }.maxWithOrNull(publicationOrder)
-                    entries.size() to best
+                        if (meta.githubFlag("draft") != false) continue
+                        val time = meta.githubText("published_at") ?: continue
+                        published.add(Published(Instant.parse(time), meta["id"].asLong, meta))
+                    }
+                    entries.size()
                 }
             }
-            if (candidate != null && (newest == null || publicationOrder.compare(candidate, newest) > 0)) newest = candidate
             if (count < 100) {
-                val best = newest ?: fail("No published releases found")
-                return select(best.meta, !proxy).also { log("最新发布：${it.tag} · ${it.name}") }
+                val versions = published.sortedWith(publicationOrder.reversed()).mapNotNull {
+                    // Some old tags only shipped source archives. Never invent a ZIP or checksum.
+                    try { select(it.meta, !proxy) } catch (_: IOException) { null }
+                }.distinctBy { it.tag }
+                val best = versions.firstOrNull() ?: fail("未找到带 Windows x64 便携包的转译器版本")
+                log("最新可下载版本：${best.tag} · ${best.name}")
+                return versions
             }
         }
         fail("Release history is too large to determine the latest release safely")

@@ -127,7 +127,7 @@ internal class QbitWebApi(private val port: Int, private val metainfoRoot: Path,
 /** Dedicated qBittorrent Enhanced Edition release-5.3.1.10, Web API 2.16.2. */
 internal class TorrentClient private constructor(
     private val port: Int, private val user: String, private val secret: String,
-    private val process: ContainedQbit, private val uploadBytes: Int, job: Path
+    private val process: ContainedQbit, private val uploadBytes: Int, private val downloadBytes: Int, job: Path
 ) : TorrentSession {
     // Seed runs have a fresh <install job>/seed-client/<run> profile. The retained descriptors belong
     // to that install job, never a path from the WebUI, savepath, or the user's game directory.
@@ -177,13 +177,13 @@ internal class TorrentClient private constructor(
             addProperty("auto_ban_unknown_peer", false); addProperty("auto_ban_bt_player_peer", false)
             addProperty("shadow_ban_enabled", false)
             addProperty("max_connec", MAX_CONNECTIONS); addProperty("max_connec_per_torrent", PEERS_PER_TORRENT)
-            addProperty("dl_limit", 0); addProperty("up_limit", uploadBytes)
-            addProperty("alt_dl_limit", 0); addProperty("alt_up_limit", uploadBytes)
+            addProperty("dl_limit", downloadBytes); addProperty("up_limit", uploadBytes)
+            addProperty("alt_dl_limit", downloadBytes); addProperty("alt_up_limit", uploadBytes)
             addProperty("limit_lan_peers", true); addProperty("limit_utp_rate", true)
         })
         val state = JsonParser.parseString(call("sync/maindata")).asJsonObject.getAsJsonObject("server_state")
         require(state["session_state"]?.toString() == "true") { "Dedicated qBittorrent EE session is not paused" }
-        require(state["dl_rate_limit"]?.toString() == "0" && state["up_rate_limit"]?.toString() == uploadBytes.toString()) {
+        require(state["dl_rate_limit"]?.toString() == downloadBytes.toString() && state["up_rate_limit"]?.toString() == uploadBytes.toString()) {
             "Dedicated qBittorrent EE has unexpected active transfer limits"
         }
         active()
@@ -218,11 +218,15 @@ internal class TorrentClient private constructor(
         fun start(exe: Path, job: Path, id: String, active: () -> Unit): TorrentClient =
             startWithLimit(exe, job, id, 4, active)
 
-        fun startWithLimit(exe: Path, job: Path, id: String, uploadMiB: Int, active: () -> Unit): TorrentClient {
+        fun startWithLimit(exe: Path, job: Path, id: String, uploadMiB: Int, active: () -> Unit): TorrentClient =
+            startWithLimits(exe, job, id, uploadMiB, 0, active)
+
+        fun startWithLimits(exe: Path, job: Path, id: String, uploadMiB: Int, downloadMiB: Int, active: () -> Unit): TorrentClient {
+            require(downloadMiB in 0..2047)
             require(uploadMiB in 1..2047) { "上传限速必须在 1–2047 MiB/s 之间。" }
             require(UUID.fromString(id).toString() == id) { "Invalid private qBittorrent configuration ID" }
             val client = PrivateQbit.start(exe, job, active) { register ->
-                prepare(exe, job, id, uploadMiB * 1024, active, register)
+                prepare(exe, job, id, uploadMiB * 1024, downloadMiB * 1024, active, register)
             }
             try { client.ready(active); return client } catch (e: Throwable) {
                 try { client.close() } catch (stop: Throwable) { stop.addSuppressed(e); throw stop }
@@ -230,7 +234,7 @@ internal class TorrentClient private constructor(
             }
         }
 
-        private fun prepare(exe: Path, job: Path, id: String, uploadKiB: Int, active: () -> Unit,
+        private fun prepare(exe: Path, job: Path, id: String, uploadKiB: Int, downloadKiB: Int, active: () -> Unit,
                             register: (TorrentClient) -> Unit): TorrentClient {
             val profile = TorrentFiles.directories(job.resolve("profile"))
             val name = "Victory" + id.replace("-", "")
@@ -271,9 +275,9 @@ internal class TorrentClient private constructor(
                 Session\ShadowBan=false
                 Session\MaxConnections=$MAX_CONNECTIONS
                 Session\MaxConnectionsPerTorrent=$PEERS_PER_TORRENT
-                Session\GlobalDLSpeedLimit=0
+                Session\GlobalDLSpeedLimit=$downloadKiB
                 Session\GlobalUPSpeedLimit=$uploadKiB
-                Session\AlternativeGlobalDLSpeedLimit=0
+                Session\AlternativeGlobalDLSpeedLimit=$downloadKiB
                 Session\AlternativeGlobalUPSpeedLimit=$uploadKiB
                 Session\IgnoreLimitsOnLAN=false
                 Session\uTPRateLimited=true
@@ -286,7 +290,7 @@ internal class TorrentClient private constructor(
             if (Files.exists(fallback, NOFOLLOW_LINKS)) TorrentFiles.save(fallback, ini)
             active()
             val child = ContainedQbit()
-            val client = TorrentClient(port, user, secret, child, uploadKiB * 1024, job)
+            val client = TorrentClient(port, user, secret, child, uploadKiB * 1024, downloadKiB * 1024, job)
             register(client)
             child.launch(exe, profile, name, port)
             TorrentFiles.save(control, JsonObject().apply {

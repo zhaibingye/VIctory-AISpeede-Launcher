@@ -113,29 +113,25 @@ BOOL CALLBACK visit(HWND hwnd, LPARAM data) {
     return FALSE;
 }
 
-int finished(DWORD wait, HANDLE child, bool play) {
+int finished(DWORD wait, HANDLE child) {
     if (wait == WAIT_OBJECT_0) return failure("Launcher closed; stopped monitoring without terminating victory.exe.");
     if (wait != WAIT_OBJECT_0 + 1) return winError("Process wait failed", GetLastError());
     DWORD code;
     if (!GetExitCodeProcess(child, &code)) return winError("Cannot read victory.exe exit status", GetLastError());
-    if (play || code != 0) {
-        std::fprintf(stderr, "launch-game: victory.exe %s (exit %lu / 0x%08lX). %s\n",
-                     play ? "exited before game startup was confirmed" : "get-dlss failed", code, code,
-                     play ? "Check its console and %LOCALAPPDATA%\\victory\\logs." : "Check the translator's console.");
-    }
-    return play && code == 0 ? 1 : static_cast<int>(code);
+    std::fprintf(stderr, "launch-game: victory.exe exited before game startup was confirmed (exit %lu / 0x%08lX). "
+                 "Check its console and %%LOCALAPPDATA%%\\victory\\logs.\n", code, code);
+    return code == 0 ? 1 : static_cast<int>(code);
 }
 
-int monitor(HANDLE parent, HANDLE child, DWORD pid, bool play) {
+int monitor(HANDLE parent, HANDLE child, DWORD pid) {
     HANDLE handles[] = { parent, child };
-    if (!play) return finished(WaitForMultipleObjects(2, handles, FALSE, INFINITE), child, false);
     const auto start = GetTickCount64();
     HWND candidate = nullptr;
     ULONGLONG since = 0;
     DWORD delay = 0;
     for (;;) {
         DWORD wait = WaitForMultipleObjects(2, handles, FALSE, delay);
-        if (wait != WAIT_TIMEOUT) return finished(wait, child, true);
+        if (wait != WAIT_TIMEOUT) return finished(wait, child);
         WindowSearch search{ pid, nullptr };
         if (!EnumWindows(visit, reinterpret_cast<LPARAM>(&search)) && !search.found)
             return winError("Cannot enumerate game windows", GetLastError());
@@ -145,17 +141,15 @@ int monitor(HANDLE parent, HANDLE child, DWORD pid, bool play) {
         if (candidate != search.found) { candidate = search.found; since = now; }
         if (candidate && now - since >= stableMs) {
             wait = WaitForMultipleObjects(2, handles, FALSE, 0); // recheck after observing the window
-            return wait == WAIT_TIMEOUT ? 0 : finished(wait, child, true);
+            return wait == WAIT_TIMEOUT ? 0 : finished(wait, child);
         }
         delay = pollMs;
     }
 }
 
 int run(int argc, wchar_t* argv[]) {
-    if (argc < 3) return failure("Usage: launch-game <absolute victory.exe> play [args...] | get-dlss");
-    const bool play = std::wstring_view(argv[2]) == L"play";
-    if (!play && (std::wstring_view(argv[2]) != L"get-dlss" || argc != 3))
-        return failure("Allowed commands: play [args...] or get-dlss (no arguments).");
+    if (argc < 3 || std::wstring_view(argv[2]) != L"play")
+        return failure("Usage: launch-game <absolute victory.exe> play [args...]");
     std::filesystem::path exe(argv[1]);
     exe.make_preferred();
     if (!exe.is_absolute() || _wcsicmp(exe.filename().c_str(), L"victory.exe") != 0)
@@ -184,7 +178,7 @@ int run(int argc, wchar_t* argv[]) {
     CloseHandle(pi.hThread);
     if (std::printf("PID=%lu\n", pi.dwProcessId) < 0 || std::fflush(stdout) != 0)
         return failure("Cannot report the PID; victory.exe was started and was not terminated.");
-    return monitor(parent.value, child.value, pi.dwProcessId, play);
+    return monitor(parent.value, child.value, pi.dwProcessId);
 }
 } // namespace
 
