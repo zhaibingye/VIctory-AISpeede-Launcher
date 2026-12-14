@@ -121,12 +121,12 @@ internal class SeedMeter(initial: SeedStats) {
  * hold the receipt read-only/non-replaceable for the lifetime of the verified backend run on Windows. */
 internal fun <T> withSeedReceipt(game: Path, body: (String) -> T): T {
     require(game.isAbsolute && game == game.normalize() && game.fileName.toString().equals(TorrentPayload.EXE, true))
-    require(Files.size(TorrentFiles.file(game)) > 0) { "游戏入口为空。" }
+    require(Files.size(LocalFiles.file(game)) > 0) { "游戏入口为空。" }
     // Must select exactly the publication root that SeedInstall.locate verifies, never an incidental
     // .victory-install-id inside a nested executable directory.
     val root = generateSequence(game.parent) { it.parent }.take(130)
         .firstOrNull { it.fileName?.toString().equals(SeedInstall.NAME, true) } ?: error("未找到此游戏的本机安装目录。")
-    val receipt = TorrentFiles.file(root.resolve(TorrentPayload.RECEIPT))
+    val receipt = LocalFiles.file(root.resolve(TorrentPayload.RECEIPT))
     return FileChannel.open(receipt, READ, NOFOLLOW_LINKS, NOSHARE_WRITE, NOSHARE_DELETE).use { ch ->
         val n = ch.size(); require(n in 1..16384)
         val bytes = ByteBuffer.allocate(n.toInt())
@@ -148,9 +148,9 @@ internal class SeedPolicyStore(state: Path) : AutoCloseable {
 
     fun open() {
         if (channel != null) return
-        TorrentFiles.directories(home)
+        LocalFiles.directories(home)
         val lock = home.resolve("controller.lock")
-        if (!Files.notExists(lock, NOFOLLOW_LINKS)) TorrentFiles.file(lock)
+        if (!Files.notExists(lock, NOFOLLOW_LINKS)) LocalFiles.file(lock)
         val ch = FileChannel.open(lock, CREATE, WRITE, NOFOLLOW_LINKS, NOSHARE_DELETE)
         try {
             requireNotNull(ch.tryLock()) { "另一个启动器正在管理此用户的做种计划。" }
@@ -162,23 +162,32 @@ internal class SeedPolicyStore(state: Path) : AutoCloseable {
         check(channel != null)
         if (Files.notExists(file, NOFOLLOW_LINKS)) return SeedPolicy()
         val fields = mutableMapOf<String, String>()
-        for (line in TorrentFiles.read(file, 65536).removeSuffix("\n").split('\n')) {
+        for (line in LocalFiles.read(file, 65536).removeSuffix("\n").split('\n')) {
             val at = line.indexOf('='); require(at > 0 && fields.put(line.substring(0, at), line.substring(at + 1)) == null)
         }
-        fun take(name: String) = requireNotNull(fields.remove(name)) { "做种计划缺少字段：$name" }
-        val version = take("version")
-        // Neither game-only nor aggregate v1 records authorize two independent sources. The limit is
-        // a global preference, not consent. Never apportion old totals or infer a second ratio.
-        if (version == "1") {
-            val limit = fields.remove("uploadMiB")?.toIntOrNull()?.takeIf { it in 1..2047 } ?: SeedPolicy().uploadMiB
-            val migrated = SeedPolicy(limit, needsRenewal = fields.remove("enabled") != "false" || fields.isNotEmpty())
-            try { save(migrated) } catch (e: Exception) {
-                // Same fail-closed rule as an ordinary policy write failure: do not leave old consent behind.
-                disarmAfterWriteFailure(); throw e
-            }
-            return migrated
+        val version = requireNotNull(fields.remove("version")) { "做种计划缺少字段：version" }
+        val policy = when (version) {
+            "1" -> migrateAggregate(fields)
+            "2", "3" -> readParts(fields, version == "3")
+            else -> throw IllegalArgumentException("未知的做种计划版本。")
         }
-        require(version == "2" || version == "3") { "未知的做种计划版本。" }
+        if (version != "3") try { save(policy) } catch (e: Exception) {
+            disarmAfterWriteFailure()
+            throw e
+        }
+        return policy
+    }
+
+    // An aggregate record carries no consent for individual files. Preserve only
+    // the preference and whether the user should be prompted for a new decision.
+    private fun migrateAggregate(fields: MutableMap<String, String>): SeedPolicy {
+        val limit = fields.remove("uploadMiB")?.toIntOrNull()?.takeIf { it in 1..2047 } ?: SeedPolicy().uploadMiB
+        return SeedPolicy(limit, needsRenewal = fields.remove("enabled") != "false" || fields.isNotEmpty())
+    }
+
+    private fun readParts(fields: MutableMap<String, String>, hasSources: Boolean): SeedPolicy {
+        fun take(name: String) = requireNotNull(fields.remove(name)) { "做种计划缺少字段：$name" }
+        fun source(name: String) = if (hasSources) SeedSource.valueOf(take(name)) else SeedSource.AUTHORIZED
         val limit = take("uploadMiB").toInt()
         val enabled = take("enabled").toBooleanStrict()
         val needsRenewal = take("needsRenewal").toBooleanStrict()
@@ -186,17 +195,14 @@ internal class SeedPolicyStore(state: Path) : AutoCloseable {
         val plan = if (!enabled && fields.isEmpty()) null else SeedPlan(Path.of(take("exe")), take("receipt"),
             SeedMode.valueOf(take("mode")), take("minutes").toInt(), take("gameRatio").toDouble(), take("archiveRatio").toDouble(), enabled,
             SeedStats(take("nanos").toLong(), partStats("game"), partStats("archive")),
-            if (version == "3") SeedSource.valueOf(take("gameSource")) else SeedSource.AUTHORIZED,
-            if (version == "3") SeedSource.valueOf(take("archiveSource")) else SeedSource.AUTHORIZED)
+            source("gameSource"), source("archiveSource"))
         require(fields.isEmpty())
-        val policy = SeedPolicy(limit, plan?.let { if (it.enabled) it else it.disarmed() }, needsRenewal)
-        if (version == "2") try { save(policy) } catch (e: Exception) { disarmAfterWriteFailure(); throw e }
-        return policy
+        return SeedPolicy(limit, plan?.let { if (it.enabled) it else it.disarmed() }, needsRenewal)
     }
 
     fun save(policy: SeedPolicy) {
         check(channel != null)
-        TorrentFiles.save(file, buildString {
+        LocalFiles.save(file, buildString {
             appendLine("version=3"); appendLine("uploadMiB=${policy.uploadMiB}"); appendLine("enabled=${policy.plan?.enabled == true}")
             appendLine("needsRenewal=${policy.needsRenewal}")
             policy.plan?.let { p ->
@@ -212,7 +218,7 @@ internal class SeedPolicyStore(state: Path) : AutoCloseable {
     // A failed replace must not leave a previous opt-in silently armed. Touch only our own locked metadata file.
     fun disarmAfterWriteFailure() {
         check(channel != null)
-        if (!Files.notExists(file, NOFOLLOW_LINKS)) Files.delete(TorrentFiles.file(file))
+        if (!Files.notExists(file, NOFOLLOW_LINKS)) Files.delete(LocalFiles.file(file))
     }
 
     override fun close() { channel?.close(); channel = null }

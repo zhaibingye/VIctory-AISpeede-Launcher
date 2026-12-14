@@ -16,7 +16,7 @@ import launcher.DownloadKind.GAME
 
 /** Local, scripted snapshots only. No executable, GPU probe, downloads, or native process. */
 class LaunchPreparationTest {
-    private val engine = Path.of("translator", DarnerAdapter.binary)
+    private val engine = Path.of("translator", VodkaAdapter.binary)
     private val game = Path.of("game", launcher.GAME)
     private val neither = LaunchFiles(null, null)
     private val gameOnly = LaunchFiles(null, game)

@@ -69,13 +69,13 @@ class Torrents internal constructor(val tools: Path, val state: Path, gameHash: 
             // A dormant job may have accepted a command just before a shutdown checkpoint.
             // Bind its ledger and persist that intent even when this attempt starts pre-paused.
             if (!attached) active()
-            TorrentFiles.directories(dest)
+            LocalFiles.directories(dest)
             if (programDir != null) checkProgramDirectory(programDir)
             if (!standalone && Files.notExists(record, NOFOLLOW_LINKS) && Files.exists(final, NOFOLLOW_LINKS)) {
                 // Read-only compatibility with completed v1 installations. Never adopt a legacy partial tree.
                 val legacy = home.resolveSibling("torrent-install-v1").resolve("$key.id")
                 require(Files.exists(legacy, NOFOLLOW_LINKS)) { "Destination already exists: $final" }
-                return@locked installed(final, UUID.fromString(TorrentFiles.read(legacy)).toString()).also { control.beginCommit() }
+                return@locked installed(final, UUID.fromString(LocalFiles.read(legacy)).toString()).also { control.beginCommit() }
             }
             require(listOf(home, dest).all { Files.getFileStore(it).supportsFileAttributeView(UserDefinedFileAttributeView::class.java) }) {
                 "请选择支持持久文件标识的本地 NTFS 安装目录。"
@@ -91,7 +91,7 @@ class Torrents internal constructor(val tools: Path, val state: Path, gameHash: 
                 // Keep the previous ZIP even after a user moves/deletes their published image. Retire
                 // the ledger without touching that generation; the new install gets fresh originals.
                 requireClientStopped(o.job); o.requireSeedClientsStopped()
-                Files.move(TorrentFiles.file(record), record.resolveSibling("$key.${o.id}.sealed.json"))
+                Files.move(LocalFiles.file(record), record.resolveSibling("$key.${o.id}.sealed.json"))
                 o = TorrentOwnership.open(record, dest, ticket); o.save()
             }
             if (o.sealed) {
@@ -161,7 +161,7 @@ class Torrents internal constructor(val tools: Path, val state: Path, gameHash: 
                 val zip = entries.getValue(archive).singleOrNull { it.rel.fileName.toString().equals(archive.name, true) }
                     ?: throw IOException("Missing or ambiguous ${archive.name}")
                 val original = o.work.resolve(archive.folder).resolve(zip.rel)
-                FileChannel.open(TorrentFiles.file(original), READ, NOFOLLOW_LINKS, ExtendedOpenOption.NOSHARE_WRITE, ExtendedOpenOption.NOSHARE_DELETE).use {
+                FileChannel.open(LocalFiles.file(original), READ, NOFOLLOW_LINKS, ExtendedOpenOption.NOSHARE_WRITE, ExtendedOpenOption.NOSHARE_DELETE).use {
                     o.fingerprint(original)
                     if (game !in entries) {
                         o.persistParts(parts.plan())
@@ -185,7 +185,7 @@ class Torrents internal constructor(val tools: Path, val state: Path, gameHash: 
                     o.verify(::active, listOf(o.image), requireComplete = true); require(installed(o.image, o.id) == o.image.resolve(exe))
                     try { SeedInstall.capture(o, exe, entries.getValue(game), entries.getValue(archive), zip, game.hash, archive.hash, ::active, log) }
                     finally { o.save() }
-                    TorrentFiles.directories(dest, false)
+                    LocalFiles.directories(dest, false)
                     active(); control.beginCommit(); o.sealed = true; o.save()
                     Files.move(o.image, final) // same volume, non-replacing; ATOMIC_MOVE on Windows can replace
                     final.resolve(exe).also { result -> terminal = true; cleanPublished(o, result, log, original) }
@@ -197,7 +197,7 @@ class Torrents internal constructor(val tools: Path, val state: Path, gameHash: 
                     val purge = parts.plan().values.all { it == TorrentIntent.PURGED }
                     o.persistParts(parts.plan()); requireClientStopped(o.job); o.requireSeedClientsStopped()
                     removeAssets(o, purge, log)
-                    if (purge) Files.delete(TorrentFiles.file(record)) else { o.partPlan = emptyMap(); o.save() }
+                    if (purge) Files.delete(LocalFiles.file(record)) else { o.partPlan = emptyMap(); o.save() }
                     terminal = true; throw PairRemoved()
                 }
                 throw dormant
@@ -238,7 +238,7 @@ class Torrents internal constructor(val tools: Path, val state: Path, gameHash: 
                 if (o.sealed || (!standalone && !Files.notExists(final, NOFOLLOW_LINKS))) { log("已发布的安装与原始 ZIP 均已保留。"); return@locked }
                 requireClientStopped(o.job); o.requireSeedClientsStopped() // offline, never start a client for cleanup
                 removeAssets(o, purge, log)
-                if (purge) Files.delete(TorrentFiles.file(record))
+                if (purge) Files.delete(LocalFiles.file(record))
                 log(if (purge) "已清除两个下载任务及其暂存文件。" else "已清除两个下载任务的记录；已下载的数据可在下次安装时重新校验使用。")
             }
         }
@@ -254,12 +254,12 @@ class Torrents internal constructor(val tools: Path, val state: Path, gameHash: 
     }
 
     private fun installed(root: Path, id: String): Path {
-        TorrentFiles.directories(root, false)
-        val receipt = TorrentFiles.read(root.resolve(TorrentPayload.RECEIPT)).split('\n')
+        LocalFiles.directories(root, false)
+        val receipt = LocalFiles.read(root.resolve(TorrentPayload.RECEIPT)).split('\n')
         require(receipt.size == 2 && receipt.first() == id) { "Game installation receipt does not match: $root" }
         val rel = TorrentFiles.relative(receipt.last())
         require(rel.fileName.toString().equals(TorrentPayload.EXE, true)) { "Invalid executable receipt" }
-        return TorrentFiles.file(root.resolve(rel)).also { require(Files.size(it) > 0) { "Installed executable is empty" } }
+        return LocalFiles.file(root.resolve(rel)).also { require(Files.size(it) > 0) { "Installed executable is empty" } }
     }
 
     /** One coherent snapshot. An unfiltered query also enforces that resuming the private session cannot
@@ -304,7 +304,7 @@ class Torrents internal constructor(val tools: Path, val state: Path, gameHash: 
                 "Invalid, reserved or skipped torrent file: $rel"
             }
             val file = o.work.resolve(item.folder).resolve(rel)
-            if (complete) require((size == 0L || row["progress"].asDouble == 1.0) && Files.size(TorrentFiles.file(file)) == size) { "Incomplete torrent file: $rel" }
+            if (complete) require((size == 0L || row["progress"].asDouble == 1.0) && Files.size(LocalFiles.file(file)) == size) { "Incomplete torrent file: $rel" }
             TorrentEntry(rel, size)
         }
         if (!complete) for (entry in result) {
@@ -318,9 +318,9 @@ class Torrents internal constructor(val tools: Path, val state: Path, gameHash: 
 }
 
 internal fun <T> torrentInstallLock(home: Path, create: Boolean, body: () -> T): T {
-    TorrentFiles.directories(home, create)
+    LocalFiles.directories(home, create)
     val lock = home.resolve("install.lock") // shared interprocess lock, not a per-job artifact
-    if (Files.exists(lock, NOFOLLOW_LINKS)) TorrentFiles.file(lock)
+    if (Files.exists(lock, NOFOLLOW_LINKS)) LocalFiles.file(lock)
     val opts = mutableSetOf<java.nio.file.OpenOption>(WRITE, NOFOLLOW_LINKS, ExtendedOpenOption.NOSHARE_DELETE)
     if (create) opts.add(CREATE)
     FileChannel.open(lock, opts).use { ch ->
@@ -332,7 +332,7 @@ internal fun <T> torrentInstallLock(home: Path, create: Boolean, body: () -> T):
 internal fun requireClientStopped(job: Path) {
     val f = job.resolve("control.json")
     if (Files.notExists(f, NOFOLLOW_LINKS)) return
-    val row = JsonParser.parseString(TorrentFiles.read(f)).asJsonObject
+    val row = JsonParser.parseString(LocalFiles.read(f)).asJsonObject
     val handle = ProcessHandle.of(row["pid"].asLong).orElse(null) ?: return
     require(!handle.isAlive || handle.info().startInstant().orElseThrow().toString() != row["started"].asString) {
         "Private qBittorrent process is still running; refusing to touch its workspace (PID ${handle.pid()})"

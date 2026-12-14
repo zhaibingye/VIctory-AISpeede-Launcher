@@ -101,6 +101,78 @@ class PageLayoutTest {
         }
     }
 
+    @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+    @Test fun combinedConfirmationKeepsThreeDistinctActionsAtDesktopAndCompactWidths() {
+        val pages = Files.createDirectories(Path.of("build", "page-previews"))
+        EventQueue.invokeAndWait {
+            for (width in listOf(540, 335)) {
+                val scene = ImageComposeScene(width, 298) { StudioTheme {
+                    Prompt("检测到原有存档。你可以只导入转译器，也可以先对比存档再决定是否替换。", "导入 LarpCity",
+                        "只导入程序", "导入并对比存档", true) { error("unexpected click") }
+                } }
+                try {
+                    scene.render().use { image ->
+                        checkNotNull(image.encodeToData()).use { data ->
+                            Files.write(pages.resolve("$width-confirm.png"), data.bytes)
+                        }
+                    }
+                } finally { scene.close() }
+            }
+        }
+    }
+
+    @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+    @Test fun heapSelectionRequiresExplicitChoiceAndShowsSharedImpact() {
+        val pages = Files.createDirectories(Path.of("build", "page-previews"))
+        val cards = listOf(HeapGpu("NVIDIA GeForce RTX 3060", "PCI 01:00.0", 8192),
+            HeapGpu("NVIDIA GeForce RTX 3060", "PCI 02:00.0", 12288))
+        EventQueue.invokeAndWait {
+            val replies = mutableListOf<HeapGpu?>()
+            val scene = ImageComposeScene(540, 378) { StudioTheme {
+                HeapGpuPrompt("选择用于计算 Shader Heap 的显卡", cards, replies::add)
+            } }
+            fun click(x: Int, y: Int) {
+                val point = Offset(x.toFloat(), y.toFloat())
+                scene.sendPointerEvent(PointerEventType.Press, point, button = PointerButton.Primary)
+                scene.sendPointerEvent(PointerEventType.Release, point, button = PointerButton.Primary)
+                scene.render().close()
+            }
+            try {
+                scene.render().close()
+                click(458, 330)
+                assertTrue(replies.isEmpty())
+                click(150, 225)
+                val now = System.nanoTime()
+                scene.render(now).close()
+                scene.render(now + 500_000_000L).use { image -> checkNotNull(image.encodeToData()).use {
+                    Files.write(pages.resolve("heap-gpu.png"), it.bytes)
+                } }
+                click(458, 330)
+                assertEquals(cards.last(), replies.single())
+                click(320, 330)
+                assertEquals(listOf(cards.last(), null), replies)
+            } finally { scene.close() }
+
+            val profile = HeapProfile(1L shl 30, "test", listOf("another.exe", "工具.exe"))
+            val choices = mutableListOf<DialogChoice>()
+            val shared = ImageComposeScene(540, 378) { StudioTheme {
+                Prompt(profile.impact(cards.last()), "共享 NVIDIA 驱动配置", "确认修改共享配置", null, true, choices::add)
+            } }
+            try {
+                shared.render().use { image -> checkNotNull(image.encodeToData()).use {
+                    Files.write(pages.resolve("heap-shared.png"), it.bytes)
+                } }
+                for (x in listOf(330f, 445f)) {
+                    val point = Offset(x, 330f)
+                    shared.sendPointerEvent(PointerEventType.Press, point, button = PointerButton.Primary)
+                    shared.sendPointerEvent(PointerEventType.Release, point, button = PointerButton.Primary)
+                    shared.render().close()
+                }
+                assertEquals(listOf(DialogChoice.CANCEL, DialogChoice.ACCEPT), choices)
+            } finally { shared.close() }
+        }
+    }
+
     @Test fun windowRasterizationPreservesNativeScaleAndExplicitBackend() {
         val defaults = Properties()
         configureLauncherRendering(defaults)
@@ -155,7 +227,7 @@ class PageLayoutTest {
                 click(945, 218) // link across the two tabs
                 assertEquals(LaunchTab.KEYS, app.launchTab)
                 assertEquals(Guide.COMPARE.first, app.guides.current(app.launchTab))
-                assertEquals(DarnerAdapter, app.adapter)
+                assertEquals(VodkaAdapter, app.adapter)
                 assertEquals("", Files.readString(config))
             } finally { scene.close() }
         }
@@ -168,7 +240,7 @@ class PageLayoutTest {
         EventQueue.invokeAndWait {
             val app = LauncherState(Library(config), HostDialogs()) { error("unexpected exit") }
             val choices = Guide.entries.map { it.first } + listOf(GuidePageId(Guide.LARP, 1),
-                GuidePageId(Guide.PS, 2), Guide.START.resolve("#带入旧存档"), GuidePageId(Guide.DARNER, 3))
+                GuidePageId(Guide.PS, 2), Guide.START.resolve("#带入旧存档"), GuidePageId(Guide.VODKA, 3))
             for ((width, height, scale) in listOf(Triple(1280, 720, 1.25f), Triple(560, 420, 1.5f))) {
                 val seen = mutableSetOf<String>()
                 for (id in choices) {
@@ -187,7 +259,7 @@ class PageLayoutTest {
                     } finally { scene.close() }
                 }
             }
-            assertEquals(DarnerAdapter, app.adapter)
+            assertEquals(VodkaAdapter, app.adapter)
             assertEquals("", Files.readString(config))
         }
     }
@@ -196,7 +268,7 @@ class PageLayoutTest {
         assertEquals(AUTHOR_URL, aboutLinks.first().url)
         assertTrue(aboutLinks.first().description.contains("启动器作者的 B 站主页"))
         assertEquals(listOf("https://github.com/zhaibingye/VIctory-AISpeede-Launcher",
-            "https://github.com/tyr0nsur/Darner", "https://github.com/larpcity/larp"), aboutLinks.drop(1).map { it.url })
+            "https://github.com/skuza-oss/vodka", "https://github.com/larpcity/larp"), aboutLinks.drop(1).map { it.url })
         assertTrue(aboutLinks.all { it.description.isNotBlank() })
         assertEquals("https://space.bilibili.com/76477241", AUTHOR_URL)
         assertEquals("https://qm.qq.com/q/32a3v9eKHY", QQ_GROUP_URL)

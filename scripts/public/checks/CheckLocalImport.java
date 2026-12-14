@@ -30,12 +30,27 @@ class CheckLocalImport {
         catch (Exception expected) { rejected = true; }
         if (!rejected) throw new AssertionError("Runtime accepted a missing Qt plugin");
         var lib = new Library();
-        Path darner = Files.writeString(local.resolve("darner.exe"), "inert");
+        Path source = Files.createDirectories(local.resolve("VODKA"));
+        for (String entry : List.of("vodka-launcher.exe", "vodka.exe"))
+            Files.writeString(source.resolve(entry), "MZ VODKA-BUILD-ID:0123456789ab-20261212120000;");
+        Path shaders = Files.createDirectory(source.resolve("shader-replace"));
+        String binding = "2dc364df5d3278b8.compute.cbvs";
+        Files.writeString(shaders.resolve("2dc364df5d3278b8.compute.dxil"), "inert");
+        Files.writeString(shaders.resolve(binding), "128 1 18");
+        String catalog = new String(CheckLocalImport.class.getResourceAsStream("/vodka-runtimes.txt").readAllBytes(),
+                java.nio.charset.StandardCharsets.UTF_8);
+        Files.writeString(Files.createDirectory(source.resolve("scripts")).resolve("get-runtimes.ps1"), catalog);
+        Path vodka = EngineLibraryKt.importEngine(EngineLibraryKt.resolveImport(launcher.VodkaAdapter.INSTANCE, source),
+                LibraryKt.getEngineRoot()).getExe();
+        if (!vodka.startsWith(image) || Files.exists(source.resolve("data")))
+            throw new AssertionError("VODKA copy failed");
+        if (!Files.readString(vodka.getParent().resolve("shader-replace").resolve(binding)).equals("128 1 18"))
+            throw new AssertionError("VODKA shader binding was not preserved");
         Path game = Files.createFile(local.resolve("game_scarlett_master.exe"));
         lib.set("game", game.toString());
-        lib.select(darner);
-        if (!lib.getReady() || !lib.getEngine().equals(darner) || !LibraryKt.getStateDir().startsWith(image))
-            throw new AssertionError("Portable Darner import failed");
+        lib.select(vodka);
+        if (!lib.getReady() || !lib.getEngine().equals(vodka) || !LibraryKt.getStateDir().startsWith(image))
+            throw new AssertionError("Portable VODKA import failed");
         Path larp = local.resolve("Larp");
         Files.createDirectories(larp.resolve("bin"));
         for (String part : List.of("series-x.cmd", "series-s.cmd", "bin/launch.ps1", "bin/larp.exe"))
@@ -47,8 +62,8 @@ class CheckLocalImport {
         lib.select(copy.getExe());
         if (!lib.getReady() || !lib.getEngine().startsWith(image) || Files.exists(larp.resolve("data")))
             throw new AssertionError("LarpCity copy failed");
-        lib.set("translator", "darner");
-        if (!new Library().getEngine().equals(darner))
+        lib.set("translator", "vodka");
+        if (!new Library().getEngine().equals(vodka))
             throw new AssertionError("Lost selection");
         System.out.println("OK: packaged runtime accepted, missing Qt plugin rejected, local import independent of P2P.");
     }

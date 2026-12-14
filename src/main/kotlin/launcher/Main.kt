@@ -38,8 +38,8 @@ fun main() {
     val library = try {
         require(System.getProperty("os.name").startsWith("Windows")) { "此启动器仅支持 Windows x64。" }
         configureLauncherRendering()
-        System.setProperty("skiko.data.path", TorrentFiles.directories(dataDir.resolve("Cache/Skiko")).toString())
-        System.setProperty("java.io.tmpdir", TorrentFiles.directories(dataDir.resolve("Temp")).toString())
+        System.setProperty("skiko.data.path", LocalFiles.directories(dataDir.resolve("Cache/Skiko")).toString())
+        System.setProperty("java.io.tmpdir", LocalFiles.directories(dataDir.resolve("Temp")).toString())
         LauncherInstance.acquire(dataDir.resolve("State"))
         GameLock.use(dataDir) { }
         UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName()) // platform file chooser only

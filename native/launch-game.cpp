@@ -4,6 +4,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include "win-handle.h"
 #include <tlhelp32.h>
 #include <cstdio>
 #include <cwchar>
@@ -19,13 +20,7 @@ constexpr DWORD pollMs = 200;
 constexpr ULONGLONG stableMs = 2000;
 constexpr ULONGLONG startupMs = 180000;
 
-struct Handle {
-    HANDLE value;
-    explicit Handle(HANDLE h = nullptr) : value(h) {}
-    Handle(const Handle&) = delete;
-    Handle& operator=(const Handle&) = delete;
-    ~Handle() { if (value && value != INVALID_HANDLE_VALUE) CloseHandle(value); }
-};
+using victory::Handle;
 
 int failure(const char* message) {
     std::fprintf(stderr, "launch-game: %s\n", message);
@@ -64,7 +59,7 @@ void appendArg(std::wstring& line, std::wstring_view arg) {
     line += L'"';
 }
 
-struct WindowSearch { DWORD pid; HWND found; bool darner; };
+struct WindowSearch { DWORD pid; HWND found; bool vodka; };
 
 BOOL CALLBACK visit(HWND hwnd, LPARAM data) {
     auto& search = *reinterpret_cast<WindowSearch*>(data);
@@ -77,19 +72,24 @@ BOOL CALLBACK visit(HWND hwnd, LPARAM data) {
     const std::wstring_view cls(name), title(caption);
     if (cls == L"#32770" || cls == L"ConsoleWindowClass" || cls == L"CASCADIA_HOSTING_WINDOW_CLASS") return TRUE;
 
-    const auto brand = search.darner ? L"darner" : L"larp";
-    const bool host = cls == brand && title == brand;
-    const bool meter = title.find(search.darner ? L" | Darner " : L" | LarpCity ") != title.npos &&
-                       title.find(L" fps") != title.npos && title.find(L" ms/frame") != title.npos &&
-                       title.find(L" draws/frame") != title.npos;
-    if (!host && !meter) return TRUE;
+    if (search.vodka) {
+        // The official frontend owns the window. WebView helpers, dialogs and
+        // the game itself must never complete this handoff.
+        if (title != L"VODKA") return TRUE;
+    } else {
+        const bool host = cls == L"larp" && title == L"larp";
+        const bool meter = title.find(L" | LarpCity ") != title.npos &&
+                           title.find(L" fps") != title.npos && title.find(L" ms/frame") != title.npos &&
+                           title.find(L" draws/frame") != title.npos;
+        if (!host && !meter) return TRUE;
+    }
     search.found = hwnd;
     return FALSE;
 }
 
 // The job includes script children and self-restarts, without KILL_ON_JOB_CLOSE.
 // Never mistake PowerShell, a neighbouring game or an existing window for this run.
-int monitor(HANDLE job, const std::filesystem::path& exe, bool darner) {
+int monitor(HANDLE job, const std::filesystem::path& exe, bool vodka) {
     const auto start = GetTickCount64();
     HWND candidate = nullptr;
     ULONGLONG since = 0;
@@ -117,7 +117,7 @@ int monitor(HANDLE job, const std::filesystem::path& exe, bool darner) {
                 DWORD n = 32768;
                 if (!child.value || !IsProcessInJob(child.value, job, &member) || !member ||
                     !QueryFullProcessImageNameW(child.value, 0, path, &n) || _wcsicmp(path, exe.c_str())) continue;
-                WindowSearch search{ pid, nullptr, darner };
+                WindowSearch search{ pid, nullptr, vodka };
                 EnumWindows(visit, reinterpret_cast<LPARAM>(&search));
                 if (search.found && WaitForSingleObject(child.value, 0) == WAIT_TIMEOUT) {
                     found = search.found;
@@ -140,7 +140,7 @@ int monitor(HANDLE job, const std::filesystem::path& exe, bool darner) {
         }
         Sleep(reported ? 500 : pollMs);
     }
-    return reported ? 0 : failure("Game exited before the game window was ready.");
+    return reported ? 0 : failure("Official entry exited before its window was ready.");
 }
 
 int run(int argc, wchar_t* argv[]) {
@@ -148,14 +148,16 @@ int run(int argc, wchar_t* argv[]) {
     std::filesystem::path exe(argv[1]), lock(argv[3]);
     exe.make_preferred();
     const std::wstring_view entry(argv[2]);
-    const bool darner = entry == L"darner";
+    const bool vodka = entry == L"vodka";
     if (!exe.is_absolute() || !lock.is_absolute() || lock.filename() != L"game.lock" ||
-        _wcsicmp(exe.filename().c_str(), darner ? L"darner.exe" : L"larp.exe") ||
-        (!darner && (entry != L"series-s.cmd" && entry != L"series-x.cmd")))
+        _wcsicmp(exe.filename().c_str(), vodka ? L"vodka-launcher.exe" : L"larp.exe") ||
+        (!vodka && (entry != L"series-s.cmd" && entry != L"series-x.cmd")))
         return failure("Unrecognized official entry.");
-    const auto cwd = darner ? exe.parent_path() : exe.parent_path().parent_path();
+    const auto cwd = vodka ? exe.parent_path() : exe.parent_path().parent_path();
+    if (vodka && !std::filesystem::is_regular_file(cwd / L"vodka.exe"))
+        return failure("Missing VODKA runtime.");
     auto program = exe;
-    if (!darner) {
+    if (!vodka) {
         if (_wcsicmp(exe.parent_path().filename().c_str(), L"bin") ||
             !std::filesystem::is_regular_file(cwd / entry)) return failure("Incomplete Windows FULL package.");
         wchar_t system[MAX_PATH];
@@ -165,7 +167,7 @@ int run(int argc, wchar_t* argv[]) {
     }
     std::wstring line;
     appendArg(line, program.native());
-    if (!darner) {
+    if (!vodka) {
         line += L" /d /c ";
         line.append(entry);
     }
@@ -174,7 +176,7 @@ int run(int argc, wchar_t* argv[]) {
     if (lease.value == INVALID_HANDLE_VALUE) return winError("Game data busy", GetLastError());
     Handle job(CreateJobObjectW(nullptr, nullptr));
     if (!job.value) return winError("Cannot create game job", GetLastError());
-    DWORD flags = CREATE_NEW_CONSOLE | CREATE_SUSPENDED;
+    DWORD flags = CREATE_SUSPENDED | (vodka ? 0 : CREATE_NEW_CONSOLE);
     BOOL inJob = FALSE;
     if (!IsProcessInJob(GetCurrentProcess(), nullptr, &inJob)) return winError("Cannot check launcher job", GetLastError());
     if (inJob) flags |= CREATE_BREAKAWAY_FROM_JOB;
@@ -189,7 +191,7 @@ int run(int argc, wchar_t* argv[]) {
         TerminateProcess(child.value, 1); // suspended, before any translator code ran
         return winError("Cannot supervise game", code);
     }
-    return monitor(job.value, exe, darner);
+    return monitor(job.value, exe, vodka);
 }
 } // namespace
 

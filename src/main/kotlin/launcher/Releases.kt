@@ -7,17 +7,16 @@ import com.google.gson.JsonParser
 import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
-import java.io.InterruptedIOException
 import java.net.URI
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets.UTF_8
 import java.nio.file.Path
 import java.time.Instant
-import java.util.Locale
 import javax.net.ssl.HttpsURLConnection
 
 internal data class Release(val tag: String, val prerelease: Boolean, val name: String, val build: EngineBuild? = null) {
-    val label get() = "${build?.title} · $tag"
+    val label get() = "${build?.title} · $tag" + if (build?.adapter != VodkaAdapter) ""
+        else if (tag in VodkaAdapter.verifiedTags) " · 已验证" else " · 待验证"
     val key get() = "$tag/$name"
 }
 
@@ -47,18 +46,14 @@ internal fun InputStream.readReleaseResponse(limit: Int, checkpoint: () -> Unit)
 
 internal object Releases {
     private fun api(adapter: TranslatorAdapter) = "https://api.github.com/repos/${adapter.repo}/releases"
-    private const val PROXY = "https://gh-proxy.com/"
-    private const val CONNECT_TIMEOUT = 5_000
-    private const val READ_TIMEOUT = 4_000
     private val reserved = Regex("CON|PRN|AUX|NUL|CONIN\\$|CONOUT\\$|CLOCK\\$|(?:COM|LPT)[0-9¹²³]", RegexOption.IGNORE_CASE)
-    private val githubHosts = setOf("api.github.com", "github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com", "github-releases.githubusercontent.com")
 
     private data class Published(val time: Instant, val id: Long, val meta: JsonObject)
     private val publicationOrder = compareBy<Published>({ it.time }, { it.id })
 
     fun history(adapter: TranslatorAdapter, log: (String) -> Unit,
                 priority: DownloadPriority = DownloadPriority.GITHUB,
-                open: (URI) -> HttpsURLConnection = ::connect): List<Release> =
+                open: (URI) -> HttpsURLConnection = DownloadHttp::connect): List<Release> =
         cycleSources("获取${adapter.title}版本", priority, log) { source, _ ->
             historyFromGitHub(adapter, source.proxy, log, open)
         }
@@ -96,6 +91,7 @@ internal object Releases {
             meta.githubText("published_at") == null) return emptyList()
         val tag = meta.githubText("tag_name") ?: fail("Missing release tag")
         val assets = uploadedAssets(meta)
+        if (adapter == VodkaAdapter && assets.count { it == "SHA256SUMS.txt" } != 1) return emptyList()
         return adapter.variants.mapNotNull { variant ->
             val asset = assets.singleOrNull { it == adapter.asset(tag, variant) } ?: return@mapNotNull null
             Release(tag, false, asset, EngineBuild(adapter, variant)).also(::validateIdentity)
@@ -138,12 +134,12 @@ internal object Releases {
         val failures = mutableListOf<String>()
         repeat(RELEASE_ROUNDS) { round ->
             for (source in sources) {
-                checkRequest(control)
+                DownloadHttp.checkRequest(control)
                 val detail = "${source.title} (${round + 1}/$RELEASE_ROUNDS)"
                 log("$label：$detail")
                 try { return action(source, detail) }
                 catch (e: IOException) {
-                    checkRequest(control)
+                    DownloadHttp.checkRequest(control)
                     last = e
                     val note = "$detail：${(e.localizedMessage ?: e.toString()).take(700)}"
                     failures += note
@@ -160,61 +156,31 @@ internal object Releases {
             parseJson(bytes) { decode(it.asJsonObject) }
         }
 
-    private fun <T> request(url: String, proxy: Boolean, open: (URI) -> HttpsURLConnection = ::connect, body: (ByteArray) -> T): T =
-        exchange(url, proxy, true, null, emptyMap(), open) { c, status ->
+    private fun <T> request(url: String, proxy: Boolean, open: (URI) -> HttpsURLConnection = DownloadHttp::connect, body: (ByteArray) -> T): T =
+        DownloadHttp.exchange(url, proxy, HttpContent.RELEASE_JSON, null, emptyMap(), open) { c, status ->
             if (status != 200) fail("HTTP $status from ${c.url.host}")
             val limit = 16 shl 20
-            val bytes = c.inputStream.use { it.readReleaseResponse(limit) { checkRequest(null) } }
+            val bytes = c.inputStream.use { it.readReleaseResponse(limit) { DownloadHttp.checkRequest(null) } }
             body(bytes)
         }
-
-    private fun checkRequest(control: TransferControl?) {
-        control?.checkpoint()
-        if (Thread.currentThread().isInterrupted) throw InterruptedIOException("GitHub request interrupted")
-    }
-
-    internal fun connect(uri: URI) = uri.toURL().openConnection() as HttpsURLConnection
-
-    internal fun <T> exchange(url: String, proxy: Boolean, json: Boolean, control: TransferControl?,
-                              headers: Map<String, String>, open: (URI) -> HttpsURLConnection,
-                              body: (HttpsURLConnection, Int) -> T): T {
-        var uri = URI.create(if (proxy) PROXY + url else url)
-        repeat(8) {
-            val host = uri.host?.lowercase(Locale.ROOT)
-            if (uri.scheme != "https" || uri.userInfo != null || uri.port !in setOf(-1, 443) ||
-                (host !in githubHosts && !(proxy && host == "gh-proxy.com"))) fail("Untrusted HTTP redirect")
-            checkRequest(control)
-            val c = open(uri)
-            try {
-                c.instanceFollowRedirects = false
-                c.useCaches = false
-                // A startup metadata lookup is also drained on exit. Do not leave it with a
-                // longer uninterruptible socket wait just because it has no transfer row.
-                c.connectTimeout = CONNECT_TIMEOUT
-                c.readTimeout = READ_TIMEOUT
-                if (control != null) c.setRequestProperty("Accept-Encoding", "identity")
-                for ((key, value) in headers) c.setRequestProperty(key, value)
-                c.setRequestProperty("User-Agent", "Victory-AISpeede-Launcher")
-                c.setRequestProperty("Accept", if (json) "application/vnd.github+json" else "application/octet-stream")
-                if (json) c.setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
-                val status = c.responseCode
-                checkRequest(control)
-                when (status) {
-                    301, 302, 303, 307, 308 -> {
-                        val next = c.getHeaderField("Location") ?: fail("Missing redirect location")
-                        uri = try { uri.resolve(next) } catch (e: IllegalArgumentException) { throw IOException("Invalid redirect", e) }
-                    }
-                    else -> return body(c, status)
-                }
-            } finally { c.disconnect() }
-        }
-        fail("Too many redirects")
-    }
 
     private fun <T> parseJson(bytes: ByteArray, decode: (JsonElement) -> T): T = try {
         decode(JsonParser.parseString(bytes.toString(UTF_8)))
     } catch (e: TransferInterrupted) { throw e }
       catch (e: RuntimeException) { throw IOException("Invalid GitHub release metadata", e) }
+
+    internal fun vodkaDigest(release: Release, proxy: Boolean, control: TransferControl,
+                             open: (URI) -> HttpsURLConnection): String {
+        val url = assetUrl(release).substringBeforeLast('/') + "/SHA256SUMS.txt"
+        return DownloadHttp.exchange(url, proxy, HttpContent.RELEASE_FILE, control, emptyMap(), open) { c, status ->
+            if (status != 200) fail("VODKA 校验表下载失败 HTTP $status")
+            val text = c.inputStream.use { it.readReleaseResponse(64 * 1024, control::checkpoint) }
+                .toString(UTF_8).removePrefix("\uFEFF")
+            val line = Regex("""([a-fA-F0-9]{64})\s+\*?vodka-win64\.zip""")
+            text.lineSequence().mapNotNull { line.matchEntire(it.trim())?.groupValues?.get(1) }
+                .singleOrNull()?.lowercase() ?: fail("VODKA 校验表缺少唯一的 $VODKA_ZIP 摘要")
+        }
+    }
 
     private fun segment(s: String) = URLEncoder.encode(s, UTF_8).replace("+", "%20")
     internal fun assetUrl(release: Release) = "https://github.com/${requireNotNull(release.build).adapter.repo}/releases/download/${segment(release.tag)}/${segment(release.name)}"

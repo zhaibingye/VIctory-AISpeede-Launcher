@@ -16,8 +16,8 @@ internal object LauncherInstance {
     private var lease: FileChannel? = null
     @Synchronized fun acquire(state: Path) {
         check(lease == null)
-        val file = TorrentFiles.directories(state).resolve("launcher-instance.lock")
-        if (!Files.notExists(file, NOFOLLOW_LINKS)) TorrentFiles.file(file)
+        val file = LocalFiles.directories(state).resolve("launcher-instance.lock")
+        if (!Files.notExists(file, NOFOLLOW_LINKS)) LocalFiles.file(file)
         val channel = FileChannel.open(file, CREATE, WRITE, NOFOLLOW_LINKS, NOSHARE_DELETE)
         try {
             checkNotNull(channel.tryLock()) { "启动器已在运行，请使用已有窗口；若正在退出，请稍候再试。" }

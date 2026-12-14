@@ -1,34 +1,29 @@
 # 多转译器适配说明
 
-[返回启动器说明](../README.md) · [首版设计与验收](translator-adapters.md)
+[新手指南](getting-started.md) · [按键教程](controls/README.md) · [开发与验收](translator-adapters.md)
 
-**新版只支持 Darner 和 LarpCity。** v2.1.1 已接入下列功能，实际游戏读档和上游窗口行为仍需实机验证。旧版 v1.3.0 只支持 VIctory-AISpeede。
+## 启动入口
 
-## 已确定的范围
+VIctory v2.3.0 可以管理两个转译器。选好游戏目录和档案后，只需安装其中一个。启动器沿用原来的游戏文件、下载位置和备份。上一次使用 LarpCity 的玩家保留原选择，其余玩家默认看到 VODKA。
 
-| 决策 | 新版行为 |
-| --- | --- |
-| 模块化架构（1B） | 两个内置适配器共用现有 Windows x64 界面、游戏入口、下载中心和启动交接流程。 |
-| 官方入口（2A） | LarpCity 原样调用「XSS 入口」或「XSX 入口（优先沿用菜单）」。Darner 只用默认入口，主机模式由玩家在 Darner 菜单里改。 |
-| 配置与界面（3A、6） | 删除画面设置页。画面选项由玩家在转译器菜单管理，启动器不读写画面偏好，不追加图形参数。 |
-| 统一存档（4） | 仅为同一游戏和选定玩家档案的 `saves`、`storage` 建立目录联接，配合自动备份。两端配置、缓存、临时文件独立。 |
-| 多版本安装（5C） | 按转译器、版本、平台变体隔离安装，允许切回旧版。新增版本接入已选存档，保留原安装。 |
-| 独立缓存（方案 A） | 每个转译器版本和显卡包独立生成缓存。导入或升级时不复制旧缓存，切回原版可继续使用其缓存。数据管理页按版本显示占用并提供单独清理。 |
-| 便携数据 | 启动器配置、日志、缓存、临时文件、专用 qBit 状态、转译器运行数据、统一存档和自动备份集中在启动器安装目录内。游戏本体、未完成的游戏文件和保留的原始 ZIP 跟随玩家指定的下载目录。 |
-| 外部导入 | LarpCity 在启动器内建立程序副本，只运行副本，保留原包。手动导入的 Darner 程序留在原位置。两者均不复制游戏本体，不改动原有存档。 |
-| 移除旧支持（7A） | 删除 VIctory-AISpeede 转译器专属的启动、下载、检测和设置代码。保留玩家已有文件、存档与旧配置。 |
-| 启动器品牌 | 保留原名称、图标、窗口标题、侧栏品牌及现有视觉风格。启动器仓库和自更新来源不变。 |
-| 关于 | 首栏链接到作者的 B 站主页，下方使用 GitHub 图标和说明介绍 [zhaibingye/VIctory-AISpeede-Launcher](https://github.com/zhaibingye/VIctory-AISpeede-Launcher)、[tyr0nsur/Darner](https://github.com/tyr0nsur/Darner)、[larpcity/larp](https://github.com/larpcity/larp) 三个项目。 |
-| 打赏与交流 | 左侧「打赏」独立展示两张可放大的收款码。底部「加 QQ 群」打开邀请页并显示二维码和可复制的群号。 |
+| 操作 | [VODKA](https://github.com/skuza-oss/vodka) | [LarpCity](https://github.com/larpcity/larp) |
+| --- | --- | --- |
+| 下载 | 选择正式版 `vodka-win64.zip`，核对同版摘要 | 按显卡自动推荐 NVIDIA、AMD 或 Intel Arc 的 Windows FULL 包，可手选其他版本 |
+| 导入 | 完整解压，选择含两个 EXE 的目录或其中一个 EXE | 完整解压，选择 `Larp` 或 `bin/larp.exe` |
+| 启动 | 点「打开 VODKA」，按需设置，在官方界面点 Play | 选 XSS 或 XSX 入口，点「启动游戏」 |
+| 设置 | 官方默认跟随 Windows，可在官方界面更改语言。游戏中按 F10 | XSS 固定 Series S，XSX 优先使用菜单已保存的选择。游戏中按 F10 |
+| 退出 | 先正常结束游戏，再关官方窗口 | 先退出游戏，如果脚本在等待按键，按提示结束 |
 
-**清理前请先另存进度。** 存档和自动备份也在启动器目录里，整目录删除会同时删掉这两份。需要保留进度时，先将存档导出到其他位置。外部游戏目录、原有转译器安装和旧版用户数据不随新版清理。详见[目录布局与清理范围](translator-adapters.md#便携目录与清理范围)。
+VIctory 确认 VODKA 主窗口或 LarpCity 游戏窗口就绪后自行退出。后台进程继续持有存档锁，直到整组子进程都退出。需要边玩边查教程，可以事先点「浏览器阅读」。
 
-## 官方入口需要区分的情况
+## 版本与组件
 
-- [LarpCity v1.3.1](https://github.com/larpcity/larp/releases/tag/v1.3.1) 的 Windows FULL 包含 `series-s.cmd` 和 `series-x.cmd`。S 入口显式选 Series S，X 入口会优先沿用菜单里的主机设置，详见[运行逻辑](https://github.com/larpcity/larp/blob/v1.3.1/apps/larp/src/run.rs#L91-L100)。
-- [Darner v2026.12.12.02](https://github.com/tyr0nsur/Darner/releases/tag/v2026.12.12.02) 的发布附件只有 `darner.exe`。选用[无参数启动](https://github.com/tyr0nsur/Darner/blob/v2026.12.12.02/apps/darner/src/bare_start.rs#L19-L37)，不向玩家提供额外的主机模式选项。
-- 两个仓库另有键鼠、Xbox 手柄、PlayStation 手柄脚本示例。它们与核对过的发布附件不同，首版不增设输入设备、跳过片头等选项。
+- [VODKA v0.7.0](https://github.com/skuza-oss/vodka/releases/tag/v0.7.0) 是本次适配基线。没有实机验证版时请手选版本。「待验证」表示尚未完成游戏读写和退出测试。若新版本的格式不受支持，换回之前的版本或使用 LarpCity。
+- 外部导入会建立程序副本，原件留在原处。程序、配置和缓存按版本隔离。首次启动空缓存副本时，同一转译器可从最近的低版本独立复制着色器和管线缓存。LarpCity 只在相同显卡包间继承。清理后不会自动补回。优先在 VIctory 并排安装新版。如果官方原位更新导致文件变化，选择更新后的完整目录重新导入。
+- VODKA 缺少 D3D12 时自动补齐。缺少 WebView2 时先询问，得到同意后安装微软共享组件。手柄、超分和帧生成等组件可在[运行库](getting-started.md#vodka-运行库)勾选安装，具体功能需在官方界面开启。
 
-## 验证范围
+## 存档与旧版本
 
-已用离线测试验证安装与版本隔离、真实 NTFS 联接下的文件读写、备份恢复和缓存清理。测试使用模拟档案，未验证游戏自身的存档兼容性。详见[验收清单](translator-adapters.md#6-分步验收)。
+在「数据管理 → 当前档案」切换已有档案。两个转译器只共享当前档案中的 `saves` 和 `storage`。已经接入统一库的进度直接沿用，独立存档按[带入旧存档](getting-started.md#带入旧存档)手动导入。升级不清理旧目录。
+
+更换游戏目录请回 VIctory 操作。打开 VODKA 后如果再手动修改数据目录，当次游戏可能写到不同的地方。下次打开会恢复 VIctory 选定的路径，原路径里的进度需单独导入。删除便携目录或回退前先导出每份需要的存档。

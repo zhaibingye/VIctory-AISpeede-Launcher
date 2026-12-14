@@ -6,15 +6,37 @@ import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 
 internal const val TITLE_ID = "7952987A"
-internal val adapters = listOf(DarnerAdapter, LarpAdapter)
+internal val adapters = listOf(VodkaAdapter, LarpAdapter)
 internal val larpEntry = Option("larp.entry", "官方入口",
     "series-s.cmd" to "XSS 入口", "series-x.cmd" to "XSX 入口（优先沿用菜单）")
 
 internal data class EngineBuild(val adapter: TranslatorAdapter, val variant: String) {
-    val title get() = if (adapter == DarnerAdapter) "Darner" else "LarpCity · $variant"
+    val title get() = if (adapter == LarpAdapter) "${adapter.title} · $variant" else adapter.title
 }
 
-internal sealed class TranslatorAdapter(val id: String, val title: String, val repo: String, val binary: String) {
+/** Paths below a managed version directory, shared by import, scan and ZIP installation. */
+internal class EngineLayout(val folder: Path, val entry: Path) {
+    val executable = folder.resolve(entry)
+    fun containerOf(program: Path): Path? {
+        var parent = program
+        repeat(folder.nameCount) { parent = parent.parent ?: return null }
+        return parent
+    }
+}
+
+internal data class PackageReceipt(val name: String, val text: String)
+
+internal sealed class TranslatorAdapter(
+    val id: String, val title: String, val repo: String, val layout: EngineLayout
+) {
+    val binary = layout.entry.fileName.toString()
+    abstract fun importPath(selected: Path): Path
+    abstract fun copyProgram(original: LocalEngine, root: Path): LocalEngine
+    abstract fun validateBundle(engine: LocalEngine, release: Release): PackageReceipt?
+    abstract fun checkLaunch(engine: LocalEngine, root: Path, game: Path, confirm: (String) -> Boolean)
+    abstract fun cacheTag(engine: LocalEngine, downloadedTag: String?): String?
+    open fun checkPackageFile(path: String) {}
+    open fun changed(engine: LocalEngine) = false
     abstract val variants: List<String>
     abstract fun asset(tag: String, variant: String): String
     abstract fun inspect(exe: Path): LocalEngine
@@ -27,36 +49,49 @@ internal data class RuntimePlan(
     val profile: Path, val cache: Path, val logs: Path
 ) {
     fun configure(env: MutableMap<String,String>) {
-        env.keys.removeIf { it.startsWith("DARNER_", true) || it.startsWith("LARP_", true) }
+        env.keys.removeIf { it.startsWith("LARP_", true) }
         env.putAll(environment)
     }
 }
 
-internal object DarnerAdapter : TranslatorAdapter("darner", "Darner", "tyr0nsur/Darner", "darner.exe") {
-    override val variants = listOf("windows")
-    override fun asset(tag: String, variant: String) = binary
-    override fun inspect(exe: Path): LocalEngine {
-        require(executable(exe, binary) && Files.size(TorrentFiles.file(exe)) > 0) { "请选择 darner.exe。" }
-        return LocalEngine(exe, EngineBuild(this, variants.single()), exe.parent)
+internal object LarpAdapter : TranslatorAdapter("larp", "LarpCity", "larpcity/larp",
+    EngineLayout(Path.of("app/Larp"), Path.of("bin/larp.exe"))) {
+    override fun importPath(selected: Path) = when {
+        !Files.isDirectory(selected) -> selected
+        Files.isDirectory(selected.resolve("Larp/bin")) -> selected.resolve("Larp").resolve(layout.entry)
+        Files.isDirectory(selected.resolve("bin")) -> selected.resolve(layout.entry)
+        else -> selected.resolve(binary)
     }
 
-    override fun prepare(engine: LocalEngine, game: Path, entry: Choice, data: Path): RuntimePlan {
-        val adjacent = engine.folder.resolve(GAME)
-        require(Files.notExists(adjacent, NOFOLLOW_LINKS) || Files.isSameFile(adjacent, game)) {
-            "Darner 会优先启动同目录游戏 $adjacent，和所选游戏 $game 不一致。请更换安装或选择匹配游戏。"
+    override fun copyProgram(original: LocalEngine, root: Path) = copyLarp(original, root)
+
+    override fun validateBundle(engine: LocalEngine, release: Release): PackageReceipt? {
+        releaseCheck(engine.build == release.build && engine.tag == release.tag) { "LarpCity 版本或显卡包不匹配" }
+        return null
+    }
+
+    override fun cacheTag(engine: LocalEngine, downloadedTag: String?): String? {
+        val suffix = when (engine.build.variant) {
+            "AMD" -> "-amd"
+            "Intel Arc" -> "-arc"
+            else -> ""
         }
-        val home = data.resolve("Darner")
-        val cache = engine.cache(data)
-        val saves = home.resolve("data")
-        return RuntimePlan(engine, "darner", mapOf(
-            "LOCALAPPDATA" to data.toString(), "DARNER_GAME_DIR" to game.parent.toString(),
-            "DARNER_HOME" to home.toString(), "DARNER_DATA_DIR" to saves.toString(),
-            "DARNER_CACHE_DIR" to cache.toString(), "DARNER_PIPELINE_CACHE_DIR" to cache.resolve("pipeline").toString()
-        ), saves.resolve(TITLE_ID), cache, home.resolve("logs"))
+        return engine.tag?.lowercase()?.removeSuffix(suffix)
     }
-}
 
-internal object LarpAdapter : TranslatorAdapter("larp", "LarpCity", "larpcity/larp", "larp.exe") {
+    override fun checkLaunch(engine: LocalEngine, root: Path, game: Path, confirm: (String) -> Boolean) {
+        val config = engine.folder.resolve("game-dir.txt")
+        if (!Files.notExists(config, NOFOLLOW_LINKS)) {
+            val old = LocalFiles.read(config).removePrefix("\uFEFF").lineSequence().first().trim()
+            val previous = pathFrom(old)?.takeIf { it.isAbsolute }?.resolve(GAME)
+            if (previous == null || !Files.isRegularFile(previous) || !Files.isSameFile(previous, game)) {
+                check(confirm("运行副本原游戏目录：$old\n当前选择：${game.parent}\n更新副本的 game-dir.txt 并继续？")) {
+                    "保留原游戏目录，已取消本次启动。"
+                }
+            }
+        }
+    }
+
     override val variants = listOf("NVIDIA", "AMD", "Intel Arc")
     val required = listOf("BUILD.txt", "series-s.cmd", "series-x.cmd", "bin/launch.ps1", "bin/larp.exe")
     override fun asset(tag: String, variant: String) = when (variant) {
@@ -68,12 +103,12 @@ internal object LarpAdapter : TranslatorAdapter("larp", "LarpCity", "larpcity/la
 
     override fun inspect(exe: Path): LocalEngine {
         val root = exe.parent?.parent
-        require(root != null && exe == root.resolve("bin/larp.exe") &&
+        require(root != null && exe == root.resolve(layout.entry) &&
             required.all { Files.isRegularFile(root.resolve(it), NOFOLLOW_LINKS) &&
-                Files.size(TorrentFiles.file(root.resolve(it))) > 0 }) {
+                Files.size(LocalFiles.file(root.resolve(it))) > 0 }) {
             "请选择 LarpCity Windows FULL 完整包的 Larp 目录或 bin/larp.exe，需保留官方启动脚本。"
         }
-        val line = TorrentFiles.read(root.resolve("BUILD.txt"), 256 * 1024L).removePrefix("\uFEFF").lineSequence().first()
+        val line = LocalFiles.read(root.resolve("BUILD.txt"), 256 * 1024L).removePrefix("\uFEFF").lineSequence().first()
         val build = Regex("""LarpCity (v[\w.-]+) - Windows (NVIDIA|AMD|Intel Arc) \(FULL\)""", RegexOption.IGNORE_CASE)
             .matchEntire(line.trim()) ?: error("无法识别 LarpCity Windows FULL 版本：$line")
         return LocalEngine(exe, EngineBuild(this, variants.single { it.equals(build.groupValues[2],true) }),
@@ -87,11 +122,11 @@ internal object LarpAdapter : TranslatorAdapter("larp", "LarpCity", "larpcity/la
             "$name 可能更改数据位置。请先从运行副本移出此文件，再使用统一存档。"
         }
         val config = root.resolve("game-dir.txt")
-        TorrentFiles.save(config, "\uFEFF${game.parent}\r\n")
-        val configured = Path.of(TorrentFiles.read(config).removePrefix("\uFEFF").trim()).resolve(GAME)
+        LocalFiles.save(config, "\uFEFF${game.parent}\r\n")
+        val configured = Path.of(LocalFiles.read(config).removePrefix("\uFEFF").trim()).resolve(GAME)
         require(Files.isSameFile(configured, game)) { "官方脚本的游戏路径 $configured 与 $game 不一致。" }
         return RuntimePlan(engine, entry.value, emptyMap(), root.resolve("data/$TITLE_ID"),
-            engine.cache(data), root.resolve("logs"))
+            engine.cache, root.resolve("logs"))
     }
 }
 
@@ -100,20 +135,9 @@ internal fun planLaunch(adapter: TranslatorAdapter, exe: Path, game: Path, entry
                         confirmChange: (String) -> Boolean = { false }): RuntimePlan {
     require(executable(game, GAME)) { "未找到游戏主程序 $game" }
     val installation = adapter.inspect(exe)
-    require(adapter != LarpAdapter || installation.managedBy(root)) { "请先导入 LarpCity 完整包。" }
-    if (adapter == LarpAdapter) {
-        val config = installation.folder.resolve("game-dir.txt")
-        if (!Files.notExists(config, NOFOLLOW_LINKS)) {
-            val old = TorrentFiles.read(config).removePrefix("\uFEFF").lineSequence().first().trim()
-            val previous = pathFrom(old)?.takeIf { it.isAbsolute }?.resolve(GAME)
-            if (previous == null || !Files.isRegularFile(previous) || !Files.isSameFile(previous, game)) {
-                check(confirmChange("运行副本原游戏目录：$old\n当前选择：${game.parent}\n更新副本的 game-dir.txt 并继续？")) {
-                    "保留原游戏目录，已取消本次启动。"
-                }
-            }
-        }
-    }
+    require(installation.managedBy(root)) { "请先导入 ${adapter.title} 完整包。" }
+    adapter.checkLaunch(installation, root, game, confirmChange)
     return adapter.prepare(installation, game, entry, data).also { plan ->
-        for (folder in listOf(plan.cache, plan.logs, plan.profile)) TorrentFiles.directories(folder)
+        for (folder in listOf(plan.cache, plan.logs, plan.profile)) LocalFiles.directories(folder)
     }
 }

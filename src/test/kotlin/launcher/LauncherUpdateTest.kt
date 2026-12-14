@@ -42,7 +42,7 @@ class LauncherUpdateTest {
     }.toByteArray()
     private fun image(version: LauncherVersion = latest, extra: String? = null) = zip(buildMap {
         for (entry in listOf(LAUNCHER_EXE, "app/VIctoryLauncher.cfg", "runtime/lib/modules", "runtime/bin/server/jvm.dll",
-            "tools/gpu-probe.exe", "tools/launch-game.exe", "tools/private-qbit.dll", "tools/qbittorrent.exe")) {
+            "tools/gpu-probe.exe", "tools/larp-profile.exe", "tools/launch-game.exe", "tools/private-qbit.dll", "tools/qbittorrent.exe")) {
             put("VIctoryLauncher/$entry", "inert $entry".toByteArray())
         }
         put("VIctoryLauncher/app/launcher.jar", zip(mapOf(LAUNCHER_VERSION_RESOURCE to "$version\n".toByteArray())))

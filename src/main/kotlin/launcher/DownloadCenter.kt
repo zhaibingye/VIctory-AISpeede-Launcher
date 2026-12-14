@@ -8,7 +8,7 @@ import java.awt.EventQueue
 import java.nio.file.Path
 import javax.swing.Timer
 
-internal enum class DownloadKind { ENGINE, GAME, LAUNCHER }
+internal enum class DownloadKind { ENGINE, GAME, LAUNCHER, RUNTIME }
 internal enum class DownloadPhase { RUNNING, PAUSING, PAUSED, CANCELLING, FINALIZING, FAILED, DONE }
 internal data class DownloadCompletion(val path: Path?, val warning: String? = null)
 

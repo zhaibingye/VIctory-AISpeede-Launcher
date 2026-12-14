@@ -71,3 +71,48 @@ internal class LaunchFilePlan(val original: LaunchFiles) {
         return LaunchFileStep.Pending(start)
     }
 }
+
+internal enum class RuntimeStep { WAIT, RECHECK, STOP }
+
+internal fun runtimeStep(phase: DownloadPhase?) = when (phase) {
+    DownloadPhase.RUNNING, DownloadPhase.FINALIZING -> RuntimeStep.WAIT
+    DownloadPhase.DONE -> RuntimeStep.RECHECK
+    else -> RuntimeStep.STOP
+}
+
+/** The summary, consent and submitted jobs use the same set of missing downloads.
+ * Accepting only the local program must never imply consent to a P2P transfer. */
+internal data class LaunchRequest(
+    val target: Path, val requested: Set<DownloadKind>, val missing: Set<DownloadKind>,
+    val adapter: TranslatorAdapter, val local: LocalEngine?, val version: Release?,
+    val dir: Path?, val priority: DownloadPriority, val limit: Int
+) {
+    val localOnly get() = local != null && requested.isEmpty()
+    val offerSelectionOnly get() = local != null && DownloadKind.GAME in requested
+
+    fun message(transfers: DownloadController) = buildString {
+        local?.let {
+            appendLine("选用本地转译器 ${it.label}")
+            appendLine(it.exe)
+            larpIntelHint(it.build, it.tag)?.let { hint -> appendLine(hint) }
+        }
+        if (localOnly) {
+            append("是否选用此版本并继续启动？")
+            return@buildString
+        }
+        appendLine("需要下载${launchFileNames(requested, programOnly = dir != null)}。")
+        if (DownloadKind.GAME in requested) appendLine("游戏目录：${dir ?: target}")
+        if (version != null) appendLine("转译器目录：$engineRoot")
+        if (dir != null) appendLine("主程序 ZIP 会保留并解压到 $dir，已有同名入口会先备份。")
+        val waiting = if (local == null) missing else missing - DownloadKind.ENGINE
+        appendLine("请保持启动器打开，${launchFileNames(waiting, programOnly = dir != null)}安装完成后将打开 $adapter。")
+        if (version != null) appendLine("\n${version.name}\n${transfers.releaseDownloadNotice(version, priority)}")
+        if (DownloadKind.GAME in requested) appendLine("\n${transfers.gameDownloadNotice(limit)}")
+    }
+
+    fun confirm(dialogs: HostDialogs, transfers: DownloadController): DialogChoice {
+        val title = if (localOnly) "选用本地转译器" else "确认下载并自动启动"
+        if (offerSelectionOnly) return dialogs.choose(message(transfers), title, "选用并下载", "只选用，不下载")
+        return if (dialogs.confirm(message(transfers), title)) DialogChoice.ACCEPT else DialogChoice.CANCEL
+    }
+}

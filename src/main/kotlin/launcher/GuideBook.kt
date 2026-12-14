@@ -9,7 +9,7 @@ import java.net.URI
 /** A reader choice only. Switching the article must never change a launch or installation. */
 internal enum class Guide(val label: String, val path: String) {
     START("新手指南", "getting-started.md"),
-    DARNER("Darner 键鼠", "controls/darner.md"),
+    VODKA("VODKA 键鼠", "controls/vodka.md"),
     LARP("LarpCity 键鼠", "controls/larpcity.md"),
     XBOX("Xbox 手柄", "controls/gamepad.md"),
     PS("PS 手柄", "controls/gamepad.md"),
@@ -33,7 +33,7 @@ internal enum class Guide(val label: String, val path: String) {
     }
 
     companion object {
-        fun keyboard(adapter: TranslatorAdapter) = if (adapter == DarnerAdapter) DARNER else LARP
+        fun keyboard(adapter: TranslatorAdapter) = if (adapter == VodkaAdapter) VODKA else LARP
     }
 }
 

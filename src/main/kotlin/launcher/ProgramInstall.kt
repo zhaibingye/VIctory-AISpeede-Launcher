@@ -12,7 +12,7 @@ internal fun checkProgramDirectory(dir: Path) {
         dir.none { it.toString().startsWith(".victory-", true) }) {
         "请选择独立的游戏程序目录，不能使用磁盘根、启动器或下载暂存目录。"
     }
-    TorrentFiles.directories(dir, false)
+    LocalFiles.directories(dir, false)
 }
 
 /** A manually selected game is not an owned install. Copy only verified ZIP entries, never the
@@ -29,9 +29,9 @@ internal fun publishProgram(o: TorrentOwnership, dir: Path, exe: Path, control: 
         control.checkpoint()
         val target = dir.resolve(rel)
         o.fingerprint(o.image.resolve(rel))
-        TorrentFiles.directories(target.parent)
+        LocalFiles.directories(target.parent)
         if (!Files.notExists(target, NOFOLLOW_LINKS)) {
-            TorrentFiles.file(target)
+            LocalFiles.file(target)
             require(rel == exe || Files.mismatch(o.image.resolve(rel), target) == -1L) {
                 "程序包与现有文件冲突，未覆盖：$target"
             }
@@ -42,9 +42,9 @@ internal fun publishProgram(o: TorrentOwnership, dir: Path, exe: Path, control: 
         val source = o.image.resolve(rel)
         val target = dir.resolve(rel)
         o.fingerprint(source)
-        TorrentFiles.directories(target.parent, false)
+        LocalFiles.directories(target.parent, false)
         if (!Files.notExists(target, NOFOLLOW_LINKS)) {
-            if (Files.mismatch(source, TorrentFiles.file(target)) == -1L) continue
+            if (Files.mismatch(source, LocalFiles.file(target)) == -1L) continue
             require(rel == exe) { "文件已更改，未覆盖：$target" }
         }
         val tmp = Files.createTempFile(target.parent, ".program-", ".tmp")
@@ -52,7 +52,7 @@ internal fun publishProgram(o: TorrentOwnership, dir: Path, exe: Path, control: 
             Files.copy(source, tmp, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
             if (rel == exe && Files.exists(target, NOFOLLOW_LINKS)) {
                 val backup = target.resolveSibling("$GAME.${o.id}.bak")
-                Files.move(TorrentFiles.file(target), backup)
+                Files.move(LocalFiles.file(target), backup)
                 try { Files.move(tmp, target) }
                 catch (e: Exception) {
                     try { Files.move(backup, target) } catch (restore: Exception) { e.addSuppressed(restore) }

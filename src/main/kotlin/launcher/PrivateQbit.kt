@@ -17,7 +17,7 @@ import javax.swing.SwingUtilities
 internal object QbitKernel {
     private var loaded: Path? = null
     @Synchronized fun load(tools: Path) {
-        val dll = TorrentFiles.file(tools.toAbsolutePath().normalize().resolve("private-qbit.dll"))
+        val dll = LocalFiles.file(tools.toAbsolutePath().normalize().resolve("private-qbit.dll"))
         if (dll == loaded) return
         check(loaded == null) { "Private qBittorrent runtime changed during launch" }
         try { System.load(dll.toString()) } catch (e: UnsatisfiedLinkError) { throw IOException("Cannot load the Windows x64 private process guard: $dll", e) }
@@ -149,9 +149,9 @@ internal object PrivateQbit {
 
     private fun confirmRecord(m: Match, state: Path): Boolean {
         val job = m.profile.parent; val home = job.parent
-        val control = JsonParser.parseString(TorrentFiles.read(job.resolve("control.json"))).asJsonObject
+        val control = JsonParser.parseString(LocalFiles.read(job.resolve("control.json"))).asJsonObject
         require(control["pid"]?.toString() == m.pid.toString() && control["started"]?.asString == started(m.born))
-        TorrentFiles.directories(m.profile.resolve("qBittorrent_${m.name}").resolve("config"), false)
+        LocalFiles.directories(m.profile.resolve("qBittorrent_${m.name}").resolve("config"), false)
         when {
             // All contained sessions, including dedicated seed profiles. The original kernel owner normally
             // closed with the old JVM; any leftover check must also match its precise generation and job record.
@@ -160,7 +160,7 @@ internal object PrivateQbit {
             home == state.resolve("torrent-install-v2") -> {
                 val key = job.fileName.toString().removeSuffix("-${m.id}"); require(job.fileName.toString() == "$key-${m.id}" && key.matches(Regex("[a-f0-9]{64}")))
                 // This writer's manifest starts with version/id. Never load a potentially huge assets map.
-                val manifest = TorrentFiles.file(home.resolve("$key.json"))
+                val manifest = LocalFiles.file(home.resolve("$key.json"))
                 val prefix = Files.newInputStream(manifest, NOFOLLOW_LINKS).use { it.readNBytes(4096) }.toString(Charsets.UTF_8)
                 JsonReader(prefix.reader()).use { r ->
                     r.beginObject()
@@ -180,7 +180,7 @@ internal object PrivateQbit {
                     require(++entries <= 2048) { "Too many legacy state entries" }
                     if (!p.fileName.toString().matches(Regex("[a-f0-9]{64}\\.id"))) false else {
                         require(++ids <= 256) { "Too many legacy records" }
-                        TorrentFiles.read(p, 128) == m.id
+                        LocalFiles.read(p, 128) == m.id
                     }
                 } })
             }

@@ -49,14 +49,9 @@ internal class Library(private val file: Path = installDir.resolve("launcher.pro
         }
     }
     fun get(key: String): String = p.getProperty(key, "")
-    val adapter get() = adapters.firstOrNull { it.id == get("translator") } ?: DarnerAdapter
+    val adapter get() = adapters.firstOrNull { it.id == get("translator") } ?: VodkaAdapter
     val engine get() = pathFrom(get("${adapter.id}.engine"))
-    val imports get() = p.stringPropertyNames().filter { it.startsWith("darner.import.") }.mapNotNull { pathFrom(get(it)) }
-    fun select(exe: Path) {
-        if (adapter == DarnerAdapter && !exe.startsWith(engineRoot))
-            set("darner.import." + releaseHash(exe.toString().toByteArray()).take(16), exe.toString())
-        set("${adapter.id}.engine", exe.toString())
-    }
+    fun select(exe: Path) = set("${adapter.id}.engine", exe.toString())
     val game get() = pathFrom(get("game"))
     val destination get() = pathFrom(get("destination"))?.takeIf { Files.isDirectory(it) } ?: installDir
     val ready get() = executable(engine, adapter.binary) && executable(game, GAME)

@@ -136,24 +136,24 @@ class ReleaseTransferTest {
     }
 
     @Test fun historyOnlyOffersPublishedDownloadableVersions() {
-        fun entry(tag: String, day: Int, zip: String = "darner.exe") =
+        fun entry(tag: String, day: Int, zip: String = "vodka-win64.zip") =
             """{"id":$day,"draft":false,"prerelease":${day == 2},"tag_name":"$tag","published_at":"2026-01-0${day}T00:00:00Z",
-                "assets":[{"name":"$zip","state":"uploaded","digest":"sha256:${day.toString().repeat(64)}"}]}"""
+                "assets":[{"name":"SHA256SUMS.txt","state":"uploaded"},{"name":"$zip","state":"uploaded","digest":"sha256:${day.toString().repeat(64)}"}]}"""
         val page = listOf(entry("one", 1), entry("two", 2), entry("one", 1), entry("source", 3, "src.zip"),
             """{"draft":true}""").joinToString(",", "[", "]")
-        val versions = Releases.history(DarnerAdapter, {}) { uri -> Reply(uri, 200, page.byteInputStream(), emptyMap()) }
+        val versions = Releases.history(VodkaAdapter, {}) { uri -> Reply(uri, 200, page.byteInputStream(), emptyMap()) }
         check(versions.map { it.tag } == listOf("one"))
         check(!versions.last().prerelease)
     }
 
     @Test fun retryReadsAllPagesFromTheNewSourceInsteadOfMixingHistories() {
         fun release(tag: String, time: String) = """{"id":1,"draft":false,"prerelease":false,"tag_name":"$tag","published_at":"$time",
-            "assets":[{"name":"darner.exe","state":"uploaded"}]}"""
+            "assets":[{"name":"SHA256SUMS.txt","state":"uploaded"},{"name":"vodka-win64.zip","state":"uploaded"}]}"""
         val first = (listOf(release("from-official", "2026-11-01T00:00:00Z")) + List(99) { """{"draft":true}""" })
             .joinToString(",", "[", "]")
         val second = "[${release("from-proxy", "2026-12-01T00:00:00Z")}]"
         val requested = mutableListOf<Pair<String, String>>()
-        val selected = Releases.history(DarnerAdapter, {}) { uri ->
+        val selected = Releases.history(VodkaAdapter, {}) { uri ->
             val page = uri.query.substringAfter("&page=")
             requested += uri.host to page
             when (uri.host to page) {
@@ -215,23 +215,25 @@ class ReleaseTransferTest {
         }
     }
 
-    @Test fun darnerDownloadsDirectlyFromProxyWithoutReadingAnyChecksum() = fixture { dest, home ->
+    @Test fun vodkaDownloadsAndVerifiesMatchingChecksums() = fixture { dest, home ->
         val hits = mutableListOf<URI>()
-        val data = "MZ inert sample".toByteArray()
-        val page = """[{"id":1,"draft":false,"prerelease":false,"tag_name":"future","published_at":"2026-11-01T00:00:00Z",
-            "assets":[{"name":"darner.exe","state":"uploaded","digest":"sha256:${"0".repeat(64)}"},
-                {"name":"SHA256SUMS.txt","state":"uploaded"}]}]"""
-        val version = Releases.history(DarnerAdapter, {}, DownloadPriority.MIRROR) { uri ->
-            hits += uri
-            Reply(uri, 200, page.byteInputStream(), emptyMap())
-        }.single()
+        val data = vodkaArchive()
+        val version = Release("future", false, VODKA_ZIP, EngineBuild(VodkaAdapter, "windows"))
+        var checksum = "0".repeat(64) + "  $VODKA_ZIP\n"
         val job = ReleaseTransfer(version, dest, home, priority = DownloadPriority.MIRROR) { uri ->
             hits += uri
-            Reply(uri, 200, data.inputStream(), emptyMap())
+            val body = if (uri.path.endsWith("SHA256SUMS.txt")) checksum.toByteArray() else data
+            Reply(uri, 200, body.inputStream(), emptyMap())
         }
-        check(Files.readAllBytes(job.run(noMeter) {}).contentEquals(data))
-        check(hits.map { it.host } == listOf("gh-proxy.com", "gh-proxy.com"))
-        check(hits.map { it.path.substringAfterLast('/') } == listOf("releases", "darner.exe"))
+        assertFailsWith<IOException> { job.run(noMeter) {} }
+        check(!Files.exists(engineDirectory(dest, version)))
+        hits.clear()
+        checksum = "${releaseHash(data)}  $VODKA_ZIP\n"
+        val exe = job.run(noMeter) {}
+        check(exe.fileName.toString() == VodkaAdapter.binary)
+        VodkaPackage.verify(VodkaAdapter.inspect(exe), dest)
+        check(hits.all { it.host == "gh-proxy.com" })
+        check(hits.map { it.path.substringAfterLast('/') } == listOf(VODKA_ZIP, "SHA256SUMS.txt"))
     }
 
     @Test fun allFullVariantsHaveSeparateTargetsAndOnlyTheOfficialPackageIsAccepted() {
@@ -248,16 +250,14 @@ class ReleaseTransferTest {
         check(versions.map { engineDirectory(Path.of("test"), it) }.distinct().size == 3)
     }
 
-    @Test fun darnerSkipsHtmlResponseAndRestartsFromOfficial() = fixture { dest, home ->
-        val version = Release("future", false, "darner.exe", EngineBuild(DarnerAdapter, "windows"))
+    @Test fun zipSkipsHtmlResponseAndRestartsFromOfficial() = fixture { dest, home ->
         val hits = mutableListOf<String>()
-        val data = "MZ application".toByteArray()
-        val job = ReleaseTransfer(version, dest, home, priority = DownloadPriority.MIRROR) { uri ->
+        val job = ReleaseTransfer(release, dest, home, priority = DownloadPriority.MIRROR) { uri ->
             hits += uri.host
-            val body = if (hits.size == 1) "<html>offline</html>".toByteArray() else data
+            val body = if (hits.size == 1) "<html>offline</html>".toByteArray() else archive
             Reply(uri, 200, body.inputStream(), mapOf("ETag" to "\"one\"")) { check(it.getRequestProperty("Range") == null) }
         }
-        check(Files.readAllBytes(job.run(noMeter) {}).contentEquals(data))
+        check(Files.readAllBytes(job.run(noMeter) {}).contentEquals(payload))
         check(hits == listOf("gh-proxy.com", "github.com"))
     }
 

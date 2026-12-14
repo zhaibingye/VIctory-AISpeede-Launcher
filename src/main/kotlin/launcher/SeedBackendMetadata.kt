@@ -40,7 +40,7 @@ internal class SeedMetadata private constructor(val torrent: ByteArray, private 
             for ((entry, pad) in files) {
                 active()
                 val ch = if (pad) null else {
-                    val p = TorrentFiles.file(root.resolve(entry.rel))
+                    val p = LocalFiles.file(root.resolve(entry.rel))
                     val locked = try { FileChannel.open(p, READ, NOFOLLOW_LINKS, NOSHARE_WRITE, NOSHARE_DELETE) }
                     catch (e: java.io.IOException) { throw java.io.IOException("无法保护原始文件，请关闭可能写入它的程序后重试：$p", e) }
                     guards.add(locked); owned(p); require(locked.size() == entry.size) { "原始文件大小已变更：$p" }; locked
@@ -64,12 +64,12 @@ internal class SeedMetadata private constructor(val torrent: ByteArray, private 
     companion object {
         private const val LIMIT = 32 * 1024 * 1024
         fun read(path: Path, expected: String, active: () -> Unit = {}): SeedMetadata {
-            require(Files.size(TorrentFiles.file(path)) in 1..LIMIT.toLong()) { ".torrent 不存在或过大" }
+            require(Files.size(LocalFiles.file(path)) in 1..LIMIT.toLong()) { ".torrent 不存在或过大" }
             return parse(Files.newInputStream(path, NOFOLLOW_LINKS).use { it.readNBytes(LIMIT + 1) }, expected, active)
         }
         /** Unlike a backup, the file passed to qBit must contain no unauthenticated top-level keys. */
         fun readLocal(path: Path, expected: String, active: () -> Unit = {}): SeedMetadata {
-            require(Files.size(TorrentFiles.file(path)) in 1..LIMIT.toLong())
+            require(Files.size(LocalFiles.file(path)) in 1..LIMIT.toLong())
             val bytes = Files.newInputStream(path, NOFOLLOW_LINKS).use { it.readNBytes(LIMIT + 1) }
             return parse(bytes, expected, active).also { require(bytes.contentEquals(it.torrent)) { "本地种子描述已更改" } }
         }

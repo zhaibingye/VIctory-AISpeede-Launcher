@@ -37,13 +37,22 @@ class EngineLibraryTest {
         assertFails { resolveImport(LarpAdapter, Files.writeString(root.resolve("larp.exe"), "bare")) }
         val other = importEngine(fakeLarp(root.resolve("other"), "AMD"), installs)
         assertNotEquals(copy.folder, other.folder)
-        assertEquals(setOf(copy, other), localEngines(LarpAdapter, emptyList(), installs).toSet())
+        assertEquals(setOf(copy, other), localEngines(LarpAdapter, installs).toSet())
+    }
+
+    @Test fun unreadableInstallIsReportedWithoutHidingOtherManagedVersions() {
+        val good = importEngine(fakeLarp(root.resolve("good")), installs)
+        val broken = importEngine(fakeLarp(root.resolve("broken"), "AMD"), installs)
+        Files.writeString(broken.folder.resolve("BUILD.txt"), "invalid")
+        val notes = mutableListOf<String>()
+        assertEquals(listOf(good), localEngines(LarpAdapter, installs, notes::add))
+        assertContains(notes.single(), broken.exe.toString())
     }
 
     @Test fun oldSettingsAreIgnoredAndSelectionsAreIndependent() {
         val file = root.resolve("launcher.properties")
-        val original = Files.writeString(root.resolve("darner.exe"), "test")
-        Files.writeString(file, "engine=ignored\nconsole=series-x\ngame=shared\n")
+        val original = importEngine(fakeVodka(root.resolve("vodka")), installs).exe
+        Files.writeString(file, "translator=darner\ndarner.engine=obsolete\nprofile=legacy\nengine=ignored\nconsole=series-x\ngame=shared\n")
         val lib = Library(file)
         assertNull(lib.engine)
         assertEquals("shared", lib.game.toString())
@@ -54,7 +63,9 @@ class EngineLibraryTest {
         val copy = importEngine(fakeLarp(root.resolve("external")), installs)
         lib.select(copy.exe)
         assertEquals(copy.exe, Library(file).engine)
-        lib.set("translator", "darner")
+        lib.set("translator", "vodka")
+        assertEquals("legacy", lib.get("profile"))
+        assertEquals("obsolete", lib.get("darner.engine"))
         assertEquals(original, Library(file).engine)
         assertEquals("ignored", lib.get("engine"))
     }

@@ -70,7 +70,7 @@ internal class QbitWebApi(private val port: Int, private val metainfoRoot: Path,
         }.toByteArray(UTF_8)
         val suffix = "\r\n--$boundary--\r\n".toByteArray(UTF_8)
         // Size and bytes from the same locked handle; reject parent reparse points and final links.
-        return FileChannel.open(TorrentFiles.file(torrent), READ, NOFOLLOW_LINKS, NOSHARE_WRITE, NOSHARE_DELETE).use { ch ->
+        return FileChannel.open(LocalFiles.file(torrent), READ, NOFOLLOW_LINKS, NOSHARE_WRITE, NOSHARE_DELETE).use { ch ->
             val size = ch.size(); require(size in 1L..MAX_METAINFO) { "Empty or oversized .torrent" }
             request("torrents/add", "multipart/form-data; boundary=$boundary", prefix.size + size + suffix.size) { out ->
                 out.write(prefix)
@@ -236,13 +236,13 @@ internal class TorrentClient private constructor(
 
         private fun prepare(exe: Path, job: Path, id: String, uploadKiB: Int, downloadKiB: Int, active: () -> Unit,
                             register: (TorrentClient) -> Unit): TorrentClient {
-            val profile = TorrentFiles.directories(job.resolve("profile"))
+            val profile = LocalFiles.directories(job.resolve("profile"))
             val name = "Victory" + id.replace("-", "")
             val user = "launcher_" + id.replace("-", "")
             val control = job.resolve("control.json")
             val port = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
             val secret = Base64.getUrlEncoder().withoutPadding().encodeToString(randomBytes(32))
-            val cfg = TorrentFiles.directories(profile.resolve("qBittorrent_$name").resolve("config"))
+            val cfg = LocalFiles.directories(profile.resolve("qBittorrent_$name").resolve("config"))
             // These settings apply BEFORE WebUI startup or fastresume. The API uses B/s;
             // qBittorrent's INI stores its speed limits in KiB/s. Never write a user INI.
             val ini = """
@@ -284,16 +284,16 @@ internal class TorrentClient private constructor(
                 [GUI]
                 StartUpWindowState=Hidden
             """.trimIndent() + "\n"
-            TorrentFiles.save(cfg.resolve("qBittorrent.ini"), ini)
+            LocalFiles.save(cfg.resolve("qBittorrent.ini"), ini)
             // On an unclean exit qBittorrent gives its _new.ini precedence over the normal INI.
             val fallback = cfg.resolve("qBittorrent_new.ini")
-            if (Files.exists(fallback, NOFOLLOW_LINKS)) TorrentFiles.save(fallback, ini)
+            if (Files.exists(fallback, NOFOLLOW_LINKS)) LocalFiles.save(fallback, ini)
             active()
             val child = ContainedQbit()
             val client = TorrentClient(port, user, secret, child, uploadKiB * 1024, downloadKiB * 1024, job)
             register(client)
             child.launch(exe, profile, name, port)
-            TorrentFiles.save(control, JsonObject().apply {
+            LocalFiles.save(control, JsonObject().apply {
                 addProperty("pid", child.pid); addProperty("started", child.startTime)
                 addProperty("jobTicks", child.born); addProperty("profile", profile.toString())
                 addProperty("id", id); addProperty("port", port)

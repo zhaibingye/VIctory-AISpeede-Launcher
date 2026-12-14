@@ -52,7 +52,7 @@ internal class ReleaseRanges(val representation: RangeRepresentation, offsets: L
                     val start = next.get(i)
                     val end = boundaries[i + 1]
                     val headers = mapOf("Range" to "bytes=$start-${end - 1}", "If-Range" to representation.tag)
-                    Releases.exchange(url, proxy, false, control, headers, guardedOpen) { c, status ->
+                    DownloadHttp.exchange(url, proxy, HttpContent.RELEASE_FILE, control, headers, guardedOpen) { c, status ->
                         active()
                         if (status in setOf(200, 400, 405, 416, 501)) throw RangeUnavailable("下载源不接受分段请求（HTTP $status）")
                         releaseCheck(status == 206) { "分段请求失败：HTTP $status" }

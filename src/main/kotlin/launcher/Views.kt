@@ -65,7 +65,9 @@ private val destinations = mapOf(
                     VerticalScrollbar(rememberScrollbarAdapter(pos),Modifier.align(Alignment.CenterEnd).fillMaxHeight())
                 }
                 HorizontalDivider(color=Line)
-                Row(Modifier.fillMaxWidth().background(Paper).padding(horizontal=16.dp,vertical=2.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                val copying = app.cacheProgress
+                if (copying != null) CacheCopyStatus(copying, app::skipCacheInheritance)
+                else Row(Modifier.fillMaxWidth().background(Paper).padding(horizontal=16.dp,vertical=2.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
                     val preparing = app.preparingMessage
                     if(app.busy!=null || preparing != null) CircularProgressIndicator(Modifier.size(15.dp),strokeWidth=2.dp)
                     else Box(Modifier.size(8.dp).background(if(app.status.startsWith("未完成")) Color(0xFFB44B32) else Accent,CircleShape))
@@ -79,6 +81,26 @@ private val destinations = mapOf(
     }
     if(app.showLogs) LogDialog(app)
 }
+
+@Composable private fun CacheCopyStatus(meter: CacheProgress, skip: () -> Unit) {
+    Row(Modifier.fillMaxWidth().background(Paper).padding(horizontal = 18.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(meter.title, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            if (meter.total > 0) {
+                val ratio = (meter.done.toDouble() / meter.total).coerceIn(0.0, 1.0)
+                LinearProgressIndicator(progress = { ratio.toFloat() }, modifier = Modifier.fillMaxWidth())
+                Text("${meter.phase}  ·  ${formatBytes(meter.done)} / ${formatBytes(meter.total)}  ·  ${(ratio * 100).toInt()}%",
+                    color = Muted, fontSize = 13.sp)
+            } else {
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+                Text(meter.phase, color = Muted, fontSize = 13.sp)
+            }
+        }
+        TextButton(onClick = skip) { Text("跳过继承") }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable private fun PageTabs(titles: List<String>, selected: Int, onSelect: (Int) -> Unit) {
     SecondaryTabRow(selectedTabIndex = selected, containerColor = Paper, contentColor = Accent) {

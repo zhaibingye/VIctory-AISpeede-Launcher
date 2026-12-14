@@ -61,7 +61,7 @@ internal object LauncherUpdates {
 
     fun check(parent: Path, currentVersion: LauncherVersion = current,
               priority: DownloadPriority = DownloadPriority.GITHUB,
-              open: (URI) -> HttpsURLConnection = Releases::connect): LauncherUpdateStatus =
+              open: (URI) -> HttpsURLConnection = DownloadHttp::connect): LauncherUpdateStatus =
         Releases.cycleSources("检查启动器更新", priority) { source, _ ->
             Releases.releaseJson("$API/latest", source.proxy, open) { meta ->
                 releaseCheck(meta.githubFlag("draft") == false && meta.githubFlag("prerelease") == false) {
@@ -94,7 +94,7 @@ internal class LauncherUpdateImage(val update: LauncherUpdates.Candidate) {
         }
         val jar = image.resolve("app/launcher.jar")
         for (required in listOf(LAUNCHER_EXE, "app/VIctoryLauncher.cfg", "app/launcher.jar", "runtime/lib/modules",
-            "runtime/bin/server/jvm.dll", "tools/gpu-probe.exe", "tools/launch-game.exe", "tools/private-qbit.dll", "tools/qbittorrent.exe")) {
+            "runtime/bin/server/jvm.dll", "tools/gpu-probe.exe", "tools/larp-profile.exe", "tools/launch-game.exe", "tools/private-qbit.dll", "tools/qbittorrent.exe")) {
             val path = image.resolve(required)
             releaseCheck(path in files && releaseAttrs(path).size() > 0) { "启动器便携包缺少 $required。" }
         }
@@ -121,6 +121,6 @@ internal class LauncherUpdateImage(val update: LauncherUpdates.Candidate) {
 
     fun transfer(parent: Path, home: Path = stateDir.resolve("launcher-updates"),
                  priority: DownloadPriority = DownloadPriority.GITHUB,
-                 open: (URI) -> HttpsURLConnection = Releases::connect): ManagedTransfer =
+                 open: (URI) -> HttpsURLConnection = DownloadHttp::connect): ManagedTransfer =
         ReleaseTransfer(update.release, parent, home, this, priority, open)
 }

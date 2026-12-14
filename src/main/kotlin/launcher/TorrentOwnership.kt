@@ -43,7 +43,7 @@ internal class TorrentOwnership private constructor(val record: Path, private va
     companion object {
         fun open(record: Path, dest: Path, ticket: String): TorrentOwnership {
             val json = if (Files.notExists(record, NOFOLLOW_LINKS)) null else
-                JsonParser.parseString(TorrentFiles.read(record, 256L shl 20)).asJsonObject
+                JsonParser.parseString(LocalFiles.read(record, 256L shl 20)).asJsonObject
             if (json == null) {
                 val o = TorrentOwnership(record, dest, UUID.randomUUID().toString(), ticket, compactJob = true)
                 check(Files.notExists(o.job, NOFOLLOW_LINKS) && Files.notExists(o.work, NOFOLLOW_LINKS)) { "Workspace collision" }
@@ -59,7 +59,7 @@ internal class TorrentOwnership private constructor(val record: Path, private va
                 // A crash between the same-volume rename and save must not hide the old ownership
                 // stamps, or adopt an unrelated directory at the new path.
                 val expected = requireNotNull(assets["job"]) { "Unknown compact qBittorrent workspace: $short" }
-                require(TorrentFiles.attrs(short).let { it.isDirectory && torrentStamp(id, short, it) == expected.asString }) {
+                require(LocalFiles.attrs(short).let { it.isDirectory && torrentStamp(id, short, it) == expected.asString }) {
                     "Compact qBittorrent workspace identity changed: $short"
                 }
                 compact = true
@@ -92,8 +92,8 @@ internal class TorrentOwnership private constructor(val record: Path, private va
     // JDK 17 does not expose the NTFS file ID. Dates alone can survive name tunnelling or an import.
     // Bind the actual inode to this generation. A hard-linked image file shares its source's mark.
     fun fingerprint(p: Path): String {
-        root(p); TorrentFiles.directories(p.parent, false)
-        return stamp(p, TorrentFiles.attrs(p)).also { require(it == owned[p]) { "Modified or unowned: $p" } }
+        root(p); LocalFiles.directories(p.parent, false)
+        return stamp(p, LocalFiles.attrs(p)).also { require(it == owned[p]) { "Modified or unowned: $p" } }
     }
 
     private fun stamp(p: Path, attrs: BasicFileAttributes, markNew: Boolean = false): String =
@@ -108,7 +108,7 @@ internal class TorrentOwnership private constructor(val record: Path, private va
             val key = if (p == r) prefix else "$prefix/${r.relativize(p).toString().replace('\\','/')}"
             assets.addProperty(key, s)
         }
-        TorrentFiles.save(record, JsonObject().apply {
+        LocalFiles.save(record, JsonObject().apply {
             // Keep the generation/state header bounded: available() and orphan checks never read 'assets'.
             addProperty("version", if (compactJob) 2 else 1); addProperty("id", id); addProperty("sealed", sealed); addProperty("prepared", prepared)
             addProperty("ticket", ticket); addProperty("destination", TorrentFiles.key(destination)); add("assets", assets)
@@ -142,7 +142,7 @@ internal class TorrentOwnership private constructor(val record: Path, private va
         requireClientStopped(job)
         for (p in qtSettingsLocks(job, id)) {
             if (p in owned || Files.notExists(p, NOFOLLOW_LINKS)) continue
-            val file = TorrentFiles.file(p)
+            val file = LocalFiles.file(p)
             var parent = p.parent
             while (parent != job.parent) { fingerprint(parent); parent = parent.parent }
             // A live Qt writer holds the lock with FILE_SHARE_READ only. No moving an occupied file.
@@ -160,16 +160,16 @@ internal class TorrentOwnership private constructor(val record: Path, private va
 
     /** Called only after createDirectory/createLink or non-replacing publication of an assembler output. */
     fun created(p: Path) {
-        root(p); TorrentFiles.directories(p.parent, false)
-        owned[p] = stamp(p, TorrentFiles.attrs(p), true)
+        root(p); LocalFiles.directories(p.parent, false)
+        owned[p] = stamp(p, LocalFiles.attrs(p), true)
     }
 
     fun mkdir(p: Path) {
         val r = root(p)
         if (p != r && p.parent !in owned) mkdir(p.parent)
-        TorrentFiles.directories(p.parent, false)
+        LocalFiles.directories(p.parent, false)
         if (Files.notExists(p, NOFOLLOW_LINKS)) { Files.createDirectory(p); created(p) }
-        else require(TorrentFiles.attrs(p).let { it.isDirectory && stamp(p, it) == owned[p] }) { "Unowned torrent folder: $p" }
+        else require(LocalFiles.attrs(p).let { it.isDirectory && stamp(p, it) == owned[p] }) { "Unowned torrent folder: $p" }
     }
 
     /** MetadataReceived stops the torrent before payload download. A file already present at this gate
@@ -181,7 +181,7 @@ internal class TorrentOwnership private constructor(val record: Path, private va
         for (part in r.relativize(p)) {
             here = here.resolve(part)
             if (Files.notExists(here, NOFOLLOW_LINKS)) break
-            val a = TorrentFiles.attrs(here)
+            val a = LocalFiles.attrs(here)
             require(a.isDirectory == (here != p) && here in owned && stamp(here, a) == owned[here]) {
                 "Refusing pre-existing or modified payload path: $here"
             }
@@ -209,16 +209,16 @@ internal class TorrentOwnership private constructor(val record: Path, private va
     /** Visit for validation/observation only. Never follows reparse points and never deletes by walking. */
     private fun scan(r: Path, active: () -> Unit, problem: (Path, Exception) -> Unit = { _, e -> throw e },
                      visit: (Path, BasicFileAttributes) -> Unit) {
-        TorrentFiles.directories(r.parent, false)
+        LocalFiles.directories(r.parent, false)
         if (Files.notExists(r, NOFOLLOW_LINKS)) return
         Files.walkFileTree(r, object : SimpleFileVisitor<Path>() {
             override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
                 active()
-                return try { visit(dir, TorrentFiles.attrs(dir)); FileVisitResult.CONTINUE }
+                return try { visit(dir, LocalFiles.attrs(dir)); FileVisitResult.CONTINUE }
                 catch (e: Exception) { problem(dir, e); FileVisitResult.SKIP_SUBTREE }
             }
             override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
-                active(); try { visit(file, TorrentFiles.attrs(file)) } catch (e: Exception) { problem(file, e) }
+                active(); try { visit(file, LocalFiles.attrs(file)) } catch (e: Exception) { problem(file, e) }
                 return FileVisitResult.CONTINUE
             }
             override fun visitFileFailed(file: Path, e: IOException): FileVisitResult {
@@ -266,7 +266,7 @@ internal class TorrentOwnership private constructor(val record: Path, private va
                         // In particular NTFS can change last-write time when the last writer closes.
                         val guard = try { FileChannel.open(p, StandardOpenOption.READ, NOFOLLOW_LINKS, NOSHARE_WRITE, NOSHARE_DELETE) }
                         catch (e: IOException) { throw TorrentWritePending(p, e) }
-                        guard.use { capture(p, TorrentFiles.attrs(p)) }
+                        guard.use { capture(p, LocalFiles.attrs(p)) }
                     } else capture(p, a)
                 }
             } catch (e: Exception) { problem(r, e) }
@@ -300,15 +300,15 @@ internal class TorrentOwnership private constructor(val record: Path, private va
                     "Preserving the published install's original ZIP: $p"
                 }
                 val r = root(p)
-                TorrentFiles.directories(r.parent, false)
+                LocalFiles.directories(r.parent, false)
                 var cur = r
                 while (cur != p && !Files.notExists(cur, NOFOLLOW_LINKS)) {
-                    val a = TorrentFiles.attrs(cur)
+                    val a = LocalFiles.attrs(cur)
                     require(a.isDirectory && stamp(cur, a) == owned[cur]) { "Workspace folder changed: $cur" }
                     cur = cur.resolve(cur.relativize(p).getName(0))
                 }
                 if (cur == p && !Files.notExists(p, NOFOLLOW_LINKS)) {
-                    require(stamp(p, TorrentFiles.attrs(p)) == owned[p]) { "Modified or replaced (preserved): $p" }
+                    require(stamp(p, LocalFiles.attrs(p)) == owned[p]) { "Modified or replaced (preserved): $p" }
                     Files.delete(p) // nonrecursive; a foreign child prevents deleting its parent
                 }
                 owned.remove(p)
@@ -340,7 +340,7 @@ internal class TorrentOwnership private constructor(val record: Path, private va
         require(prepared && sealed && !published.isEmpty) { "缺少已发布安装的文件清单" }
         for ((raw, stamp) in published.entrySet()) {
             active(); val p = final.resolve(TorrentFiles.relative(raw, workspaceKey = true))
-            require(torrentStamp(id, TorrentFiles.file(p)) == stamp.asString) { "安装文件已变更，已停用做种：$p" }
+            require(torrentStamp(id, LocalFiles.file(p)) == stamp.asString) { "安装文件已变更，已停用做种：$p" }
         }
     }
 }
@@ -348,7 +348,7 @@ internal class TorrentOwnership private constructor(val record: Path, private va
 internal fun torrentJobPath(record: Path, id: String, compact: Boolean): Path =
     record.resolveSibling(if (compact) id else "${record.fileName.toString().substringBefore('.')}-$id")
 
-internal fun torrentStamp(id: String, p: Path, attrs: BasicFileAttributes = TorrentFiles.attrs(p), markNew: Boolean = false): String {
+internal fun torrentStamp(id: String, p: Path, attrs: BasicFileAttributes = LocalFiles.attrs(p), markNew: Boolean = false): String {
     require(attrs.isDirectory || attrs.isRegularFile)
     val view = Files.getFileAttributeView(p, UserDefinedFileAttributeView::class.java, NOFOLLOW_LINKS)
         ?: throw IOException("Workspace needs a local volume with persistent file attributes: $p")
@@ -366,7 +366,7 @@ internal fun torrentStamp(id: String, p: Path, attrs: BasicFileAttributes = Torr
         require(markNew) { "Unowned torrent asset: $p" }
         val t = "$id:${UUID.randomUUID()}"
         require(view.write(mark, ByteBuffer.wrap(t.toByteArray(Charsets.US_ASCII))) == 73) { "Cannot mark $p" }
-        a = TorrentFiles.attrs(p); t
+        a = LocalFiles.attrs(p); t
     }
     val identity = "$token:${a.creationTime()}:${a.fileKey()}"
     return if (a.isDirectory) "d:$identity" else "f:$identity:${a.size()}:${a.lastModifiedTime()}"

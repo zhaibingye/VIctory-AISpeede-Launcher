@@ -12,21 +12,18 @@ class LaunchOptionsTest {
     private val installs get() = root.resolve("engines")
     private val game get() = Files.writeString(Files.createDirectories(root.resolve("游戏 & files")).resolve(GAME),"sample")
 
-    @Test fun darnerUsesOnlyPortableDirectoriesAndDetectsChangedBinary() {
-        val exe = Files.writeString(root.resolve("darner.exe"), "first")
-        val imported = importEngine(resolveImport(DarnerAdapter, exe), installs)
-        assertEquals(exe, imported.exe)
-        fun plan() = planLaunch(DarnerAdapter, exe, game, larpEntry.choices.last(), data, installs)
+    @Test fun vodkaUsesOfficialFrontendAndRejectsChangedBuilds() {
+        val exe = importEngine(fakeVodka(root.resolve("source")), installs).exe
+        fakeManifest(game)
+        fun plan() = planLaunch(VodkaAdapter, exe, game, larpEntry.choices.last(), data, installs)
         val first = plan()
-        val env = mutableMapOf("DARNER_DATA_DIR" to "elsewhere", "DARNER_CONSOLE" to "manual")
+        val env = mutableMapOf("LARP_DATA_DIR" to "elsewhere", "LARP_CONSOLE" to "manual")
         first.configure(env)
-        assertEquals("darner", first.entry)
-        assertEquals(game.parent.toString(), env["DARNER_GAME_DIR"])
-        assertFalse(env.contains("DARNER_CONSOLE"))
-        for ((key, value) in env) if (key != "DARNER_GAME_DIR") assertTrue(Path.of(value).startsWith(data))
-        Files.writeString(exe, "second")
-        assertNotEquals(first.cache, plan().cache)
-        Files.writeString(root.resolve(GAME), "wrong game")
+        assertEquals("vodka", first.entry)
+        assertEquals("vodka-launcher.exe", first.engine.exe.fileName.toString())
+        assertTrue(env.isEmpty())
+        assertEquals(exe.parent.resolve("cache"), first.cache)
+        Files.writeString(exe, "replaced")
         assertFails { plan() }
     }
 
@@ -46,8 +43,9 @@ class LaunchOptionsTest {
     }
 
     @Test fun clearAConfirmedCacheRejectsALinkWithoutRemovingAnything() {
-        val exe = Files.writeString(root.resolve("darner.exe"), "first")
-        val plan = planLaunch(DarnerAdapter, exe, game, larpEntry.choices.first(), data, installs)
+        val exe = importEngine(fakeVodka(root.resolve("source")), installs).exe
+        fakeManifest(game)
+        val plan = planLaunch(VodkaAdapter, exe, game, larpEntry.choices.first(), data, installs)
         val cache = EngineCache(data, installs)
         cache.register(plan)
         val item = Files.writeString(plan.cache.resolve("shader"), "cache")

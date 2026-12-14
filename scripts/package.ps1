@@ -15,6 +15,7 @@ Neither preflight nor packaging launches the UI, native helpers or games.
 param([string]$JdkHome, [string]$SevenZip, [switch]$SideBySide)
 
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/public/support/Launcher-Image.ps1"
 $root = Split-Path $PSScriptRoot -Parent
 $version = [IO.File]::ReadAllText("$root/src/main/resources/launcher-version.txt").Trim()
 if ($version -notmatch '^(0|[1-9][0-9]{0,8})(\.(0|[1-9][0-9]{0,8})){2}$') { throw 'Invalid launcher-version.txt' }
@@ -48,21 +49,14 @@ try {
     $launcherIcon = Join-Path $stage 'launcher.ico'
     & "$JdkHome/bin/java.exe" '-Djava.awt.headless=true' '-Dfile.encoding=UTF-8' -cp "$inputDir/*" "$PSScriptRoot/MakeLauncherIcon.java" $launcherIcon
     if ($LASTEXITCODE -ne 0) { throw "Launcher icon generation failed ($LASTEXITCODE)." }
-    # jdeps --multi-release 17 on the Compose/M3 runtime: desktop (AWT/fonts),
-    # compiler, instrument, sql and unsupported; also preserve TLS and zh locale support.
-    $modules = 'java.desktop,java.compiler,java.instrument,java.sql,java.net.http,jdk.crypto.ec,jdk.unsupported,jdk.charsets,jdk.localedata,jdk.accessibility,jdk.security.auth'
-    $notice = Get-Content -LiteralPath "$root/NOTICE.txt" -Encoding UTF8
-    $copyright = $notice | Where-Object { $_ -match '^Copyright \(C\) .+$' } | Select-Object -First 1
-    if (-not $copyright) { throw 'NOTICE.txt is missing the original author copyright line.' }
-    $author = $copyright.Substring('Copyright (C) '.Length).Trim()
-    & "$JdkHome/bin/jpackage.exe" --type app-image --name $name --dest $stage --input $inputDir --icon $launcherIcon --app-version $version --vendor $author --copyright $copyright --main-jar launcher.jar --main-class launcher.MainKt --add-modules $modules --jlink-options '--strip-native-commands --strip-debug --no-man-pages --no-header-files --compress=2' --java-options '-Dfile.encoding=UTF-8' --java-options '-Djava.io.tmpdir=$APPDIR/../LauncherData/Temp'
-    if ($LASTEXITCODE -ne 0) { throw "jpackage failed ($LASTEXITCODE)." }
-
+    $modules = Get-LauncherModules
+    $helpers = Get-LauncherHelpers
+    New-LauncherImage -Jdk $JdkHome -Name $name -Destination $stage -InputDirectory $inputDir -Icon $launcherIcon -Version $version -Notice "$root/NOTICE.txt"
     $image = Join-Path $stage $name
     $tools = New-Item -ItemType Directory -Path "$image/tools"
     # prepare-qbittorrent.ps1 stages only verified Enhanced Edition runtime files.
     Get-ChildItem -LiteralPath "$root/build/qbittorrent" | Copy-Item -Destination $tools -Recurse
-    Copy-Item -LiteralPath "$root/build/native/gpu-probe.exe","$root/build/native/launch-game.exe","$root/build/native/private-qbit.dll" -Destination $tools
+    foreach ($helper in $helpers) { Copy-Item -LiteralPath "$root/build/native/$helper" -Destination $tools }
     Copy-Item -LiteralPath "$root/third-party-notices" -Destination $image -Recurse
     Get-ChildItem -LiteralPath $root -File | Where-Object Name -Match '^(LICENSE|NOTICE)(\..*)?$' | Copy-Item -Destination $image
     Get-ChildItem -LiteralPath $JdkHome -File | Where-Object Name -Match '^(LICENSE|NOTICE)(\..*)?$' | ForEach-Object {
@@ -83,10 +77,10 @@ try {
     foreach ($module in $modules.Split(',')) {
         if ($included -cnotcontains $module) { throw "Incomplete runtime: missing $module." }
     }
-    foreach ($file in @("$name.exe", 'LICENSE', 'NOTICE.txt', 'runtime/bin/awt.dll', 'runtime/bin/fontmanager.dll',
+    $requiredFiles = @("$name.exe", 'LICENSE', 'NOTICE.txt', 'runtime/bin/awt.dll', 'runtime/bin/fontmanager.dll',
                          'runtime/bin/server/jvm.dll', 'runtime/legal/java.base/LICENSE',
-                         'tools/qbittorrent.exe', 'tools/qt.conf', 'tools/translations/qtbase_zh_CN.qm',
-                         'tools/gpu-probe.exe', 'tools/launch-game.exe', 'tools/private-qbit.dll')) {
+                         'tools/qbittorrent.exe', 'tools/qt.conf', 'tools/translations/qtbase_zh_CN.qm')
+    foreach ($file in ($requiredFiles + @($helpers | ForEach-Object { "tools/$_" }))) {
         if (-not (Test-Path -LiteralPath "$image/$file" -PathType Leaf)) { throw "Incomplete image: missing $file." }
     }
 

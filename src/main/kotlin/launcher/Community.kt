@@ -40,7 +40,7 @@ internal data class AboutLink(val url: String, val description: String)
 internal val aboutLinks = listOf(
     AboutLink(AUTHOR_URL, "这是启动器作者的 B 站主页，点击查看视频和动态。"),
     AboutLink(LAUNCHER_REPOSITORY, "VIctory 启动器的源码、使用说明和 Windows 便携版下载。"),
-    AboutLink("https://github.com/${DarnerAdapter.repo}", "Darner 转译器的源码和发行版本。主机模式与画面选项可在游戏内调整。"),
+    AboutLink("https://github.com/${VodkaAdapter.repo}", "VODKA 官方界面与转译器。查看便携包、运行库和操作说明。"),
     AboutLink("https://github.com/${LarpAdapter.repo}", "LarpCity 转译器的完整安装包和使用指南，提供 XSS 和 XSX 两个启动入口。")
 )
 

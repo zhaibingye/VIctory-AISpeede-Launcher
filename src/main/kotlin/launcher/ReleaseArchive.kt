@@ -19,7 +19,7 @@ internal fun extractRelease(w: ReleaseWorkspace, archive: Path, version: Path, c
                             name: String, source: String, launcher: LauncherUpdateImage?, release: Release): Path {
     val bundle = w.dir.resolve("payload")
     val stage = bundle.resolve("app")
-    control.report(TransferMeter(name, if (release.build?.adapter == DarnerAdapter) "准备安装" else "准备解压", detail = source))
+    control.report(TransferMeter(name, "准备解压", detail = source))
     if (!Files.notExists(bundle, NOFOLLOW_LINKS)) w.remove(bundle, control::checkpoint)
     w.mkdir(bundle); w.mkdir(stage)
     val dirs = hashSetOf(bundle, stage)
@@ -27,24 +27,7 @@ internal fun extractRelease(w: ReleaseWorkspace, archive: Path, version: Path, c
     val entries = HashSet<String>()
     val hashes = mutableMapOf<Path, String>()
     w.check(archive, false)
-    val darner = release.build?.adapter == DarnerAdapter
-    if (darner) {
-        val exe = stage.resolve("darner.exe")
-        releaseCheck(Files.size(archive) > 0) { "Empty darner.exe" }
-        files.add(exe)
-        w.writer(exe, create = true).use { channel ->
-            Files.newInputStream(archive, NOFOLLOW_LINKS).use { input ->
-                val out = Channels.newOutputStream(channel)
-                val block = ByteArray(128 * 1024)
-                while (true) {
-                    control.checkpoint()
-                    val n = input.read(block)
-                    if (n < 0) break
-                    out.write(block, 0, n)
-                }
-            }
-        }
-    } else ZipFile(archive.toFile()).use { zip ->
+    ZipFile(archive.toFile()).use { zip ->
         val headers = zip.fileHeaders
         releaseCheck(!zip.isSplitArchive && headers.size <= 100_000) { "Unsupported ZIP (split or too many entries)" }
         var total = 0L
@@ -70,6 +53,7 @@ internal fun extractRelease(w: ReleaseWorkspace, archive: Path, version: Path, c
             releaseCheck(path.length <= 4096 && parts.size <= 100 &&
                 parts.all { Releases.safePart(it) && !shortAlias.containsMatchIn(it) }) { "Unsafe ZIP path: $path" }
             releaseCheck(entries.add(path.lowercase(Locale.ROOT))) { "Duplicate ZIP entry: $path" }
+            if (!directory) release.build?.adapter?.checkPackageFile(path)
             var parent = stage
             for (i in 0 until (if (directory) parts.size else parts.size - 1)) {
                 parent = parent.resolve(parts[i])
@@ -102,14 +86,16 @@ internal fun extractRelease(w: ReleaseWorkspace, archive: Path, version: Path, c
         meter.update(done, finish = true)
     }
     val image = launcher?.prepare(w, stage, dirs, files, hashes) ?: bundle
-    val rel = when {
-        launcher != null -> Path.of(LAUNCHER_EXE)
-        darner -> Path.of("app/darner.exe")
-        else -> {
-            val installed = LarpAdapter.inspect(stage.resolve("Larp/bin/larp.exe"))
-            releaseCheck(installed.build == release.build && installed.tag == release.tag) { "LarpCity 版本或显卡包不匹配" }
-            Path.of("app/Larp/bin/larp.exe")
+    val rel = if (launcher != null) Path.of(LAUNCHER_EXE) else {
+        val adapter = requireNotNull(release.build).adapter
+        val entry = adapter.layout.executable
+        val engine = adapter.inspect(bundle.resolve(entry))
+        adapter.validateBundle(engine, release)?.let { receipt ->
+            val record = bundle.resolve(receipt.name)
+            files.add(record)
+            w.writer(record, create = true).use { Channels.newOutputStream(it).write(receipt.text.toByteArray()) }
         }
+        entry
     }
     control.report(TransferMeter(name, "发布安装", detail = source))
     for ((p, directory) in w.inventory(bundle, control::checkpoint)) {

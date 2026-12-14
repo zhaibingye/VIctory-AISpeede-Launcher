@@ -1,6 +1,6 @@
 # Compile only. Requires VS C++ x64 tools and Windows 10 SDK 19041+.
 [CmdletBinding()]
-param()
+param([switch]$TestProfile)
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
@@ -22,8 +22,12 @@ try {
     $flags = '/nologo /std:c++17 /EHsc /W4 /O2 /MT /utf-8'
     $commands = @()
     if ($vcvars) { $commands += ('call "{0}" >nul' -f $vcvars) }
-    foreach ($target in @('gpu-probe', 'launch-game')) {
+    foreach ($target in @('gpu-probe', 'larp-profile', 'launch-game')) {
         $commands += "cl.exe $flags /Fe:$target.exe ..\..\native\$target.cpp /link /MACHINE:X64 /INCREMENTAL:NO /Brepro"
+    }
+    if ($TestProfile) {
+        $commands += "cl.exe $flags /Fe:larp-profile-test.exe ..\..\native\tests\larp-profile-test.cpp /link /MACHINE:X64 /INCREMENTAL:NO /Brepro"
+        $commands += '.\larp-profile-test.exe'
     }
     $jdk = $env:JAVA_HOME
     if (-not $jdk -or -not (Test-Path -LiteralPath "$jdk/include/win32/jni_md.h")) {

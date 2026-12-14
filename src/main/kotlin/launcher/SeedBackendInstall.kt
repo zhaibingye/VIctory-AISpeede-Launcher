@@ -102,7 +102,7 @@ internal object SeedInstall {
         val work = dest.resolve(".victory-download-$id")
         val game = work.resolve("game"); val archive = work.resolve("archive")
     }
-    private fun manifest(p: Path) = JsonParser.parseString(TorrentFiles.read(p, 64L * 1024)).asJsonObject
+    private fun manifest(p: Path) = JsonParser.parseString(LocalFiles.read(p, 64L * 1024)).asJsonObject
     private fun archiveRel(m: JsonObject) = TorrentFiles.relative(m["archiveRel"].asString).also {
         require(it.fileName.toString().equals(ZIP, true)) { "程序压缩包名称不符" }
     }
@@ -111,14 +111,14 @@ internal object SeedInstall {
     fun archivePath(state: Path, selectedExe: Path): Path? = try { publication(state, selectedExe).zip } catch (_: Exception) { null }
 
     private fun publication(state: Path, selected: Path): Located {
-        val exe = selected.toAbsolutePath().normalize(); TorrentFiles.file(exe)
+        val exe = selected.toAbsolutePath().normalize(); LocalFiles.file(exe)
         require(exe.fileName.toString().equals(TorrentPayload.EXE, true))
         val final = generateSequence(exe.parent) { it.parent }.take(130).firstOrNull { it.fileName?.toString().equals(NAME, true) }
             ?: error("此游戏不是启动器发布的完整安装")
-        val receipt = final.resolve(TorrentPayload.RECEIPT); val fields = TorrentFiles.read(receipt).split('\n'); require(fields.size == 2)
+        val receipt = final.resolve(TorrentPayload.RECEIPT); val fields = LocalFiles.read(receipt).split('\n'); require(fields.size == 2)
         val id = UUID.fromString(fields[0]).toString(); require(id == fields[0]); val rel = TorrentFiles.relative(fields[1]); require(final.resolve(rel) == exe)
         val dest = final.parent; val home = state.toAbsolutePath().normalize().resolve("torrent-install-v2"); val k = key(dest)
-        val record = TorrentFiles.file(home.resolve("$k.json"))
+        val record = LocalFiles.file(home.resolve("$k.json"))
         val header = Files.newInputStream(record, NOFOLLOW_LINKS).use { it.readNBytes(256) }
         val (prepared, compact) = JsonReader(header.inputStream().reader(Charsets.UTF_8)).use { r ->
             r.beginObject(); require(r.nextName() == "version")
@@ -127,12 +127,12 @@ internal object SeedInstall {
                 r.nextName() == "prepared") { "当前安装代或发布状态不匹配" }
             r.nextBoolean() to (version == 2)
         }
-        val job = TorrentFiles.directories(torrentJobPath(record, id, compact), false)
-        val marker = TorrentFiles.file(job.resolve("seed.json")); torrentStamp(id, marker)
+        val job = LocalFiles.directories(torrentJobPath(record, id, compact), false)
+        val marker = LocalFiles.file(job.resolve("seed.json")); torrentStamp(id, marker)
         val m = manifest(marker)
         require(m["version"].asInt == 2 && m["id"].asString == id) { "不是支持双任务的安装清单" }
-        val archive = TorrentFiles.directories(dest.resolve(".victory-download-$id/archive"), false)
-        val zip = TorrentFiles.file(archive.resolve(archiveRel(m)))
+        val archive = LocalFiles.directories(dest.resolve(".victory-download-$id/archive"), false)
+        val zip = LocalFiles.file(archive.resolve(archiveRel(m)))
         require(TorrentFiles.relative(m["exe"].asString) == rel && m["imageStamp"].asString == torrentStamp(id, final) &&
             m["receiptStamp"].asString == torrentStamp(id, receipt) && m["exeStamp"].asString == torrentStamp(id, exe) &&
             m["archiveStamp"].asString == torrentStamp(id, archive) && m["zipStamp"].asString == torrentStamp(id, zip)) {
@@ -145,8 +145,8 @@ internal object SeedInstall {
         val m = loc.manifest
         require(loc.prepared && m["gameHash"].asString == gameHash && m["archiveHash"].asString == archiveHash &&
             m["gameTotal"].asLong > 0 && m["archiveTotal"].asLong == Files.size(loc.zip) && m["archiveTotal"].asLong > 0 &&
-            m["gameStamp"].asString == torrentStamp(loc.id, TorrentFiles.directories(loc.game, false)) &&
-            listOf("game", "archive").all { m["${it}MetaStamp"].asString == torrentStamp(loc.id, TorrentFiles.file(loc.job.resolve("$it.torrent"))) } &&
+            m["gameStamp"].asString == torrentStamp(loc.id, LocalFiles.directories(loc.game, false)) &&
+            listOf("game", "archive").all { m["${it}MetaStamp"].asString == torrentStamp(loc.id, LocalFiles.file(loc.job.resolve("$it.torrent"))) } &&
             Files.notExists(loc.job.resolve("profile"), NOFOLLOW_LINKS)) { "双任务做种数据不可用或安装待清理" }
     }
 }

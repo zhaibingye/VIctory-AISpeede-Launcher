@@ -4,11 +4,19 @@ SPDX-License-Identifier: GPL-3.0-only
 
 原作者 / Original author: 烨染霜华
 启动器项目: https://github.com/zhaibingye/VIctory-AISpeede-Launcher
-支持的转译器: https://github.com/tyr0nsur/Darner 和 https://github.com/larpcity/larp
+支持的转译器: https://github.com/skuza-oss/vodka 和 https://github.com/larpcity/larp
 
 本启动器原创代码以 GNU General Public License version 3 发布；许可全文见 LICENSE。
 依照 GPLv3 第 4、5 条和第 7(b) 条，重新分发及二次开发时须保留本版权与原作者署名声明，
 并明确标注修改及日期。允许在保留原署名的同时署上后续贡献者的姓名。
+2026-12-15 增加 LarpCity NVIDIA 版启动前的 Shader Heap 检查和调整。
+显存分档与设置项参考 https://github.com/larpcity/larp/tree/v1.3.1 ，驱动接口参考 https://github.com/NVIDIA/nvapi 。
+通过系统驱动使用 NVAPI DRS，本包不包含 NVIDIA 驱动或 SDK。
+v2.3.0（2026-12-14）：增加 LarpCity 显卡包推荐，重构启动和传输流程，完整保留 VODKA 着色器资源，兼容 v0.7.2 的绑定文件。
+v2.2.0（本地预览）：将 Darner 更换为 VODKA 官方图形入口，加入运行库管理、通用档案切换和新教程。
+2026-12-14 增加低版本着色器和管线缓存的一次性继承，各安装副本独立保存。
+Windows 启动程序采用进程级 UTF-8 声明，修复部分中文和特殊字符路径下找不到内置 Java 运行库的问题。
+VODKA 组件清单参考 https://github.com/skuza-oss/vodka/blob/v0.7.0/scripts/get-runtimes.ps1 。本包不含 VODKA 或厂商运行库。
 v2.1.1（2026-12-13）：转译器和启动器更新仅使用 GitHub 官方和 gh-proxy.com，移除网盘入口，不再核对发布方的 SHA-256。
 v2.1.0（2026-12-13）：新增内置新手指南、分转译器和设备的按键教程、跨章节搜索及离线浏览器阅读。
 v2.0.2（2026-12-13）：修复 Windows 非整数缩放下窗口拉伸导致的文字模糊。关于页首项为启动器作者的 B 站主页。

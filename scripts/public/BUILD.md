@@ -20,6 +20,8 @@ The import audit runs MSVC `dumpbin /dependents` on **all** 22 EE/Qt PE files in
 
 Set `src/main/resources/launcher-version.txt` before a new release. Gradle, both packagers, and the download page use this version. To make a new portable release visible to the in-app updater, publish a stable GitHub release tagged `v<version>` with `VIctoryLauncher-v<version>-windows-x64.zip` and a GitHub-reported SHA-256 digest. The archive has the single `VIctoryLauncher/` root and its `app/launcher.jar` must embed the matching version. Do not include `launcher.properties` or per-user state.
 
+Both packagers run `scripts/public/support/Launcher-Manifest.ps1` on the fresh `jpackage` EXE. The script uses the Windows SDK's x64 `mt.exe` to declare UTF-8 in the existing manifest before hashing or signing. It preserves the JDK's DPI, privilege and compatibility settings. [Windows 10 version 1903 and later](https://learn.microsoft.com/en-us/windows/apps/design/globalizing/use-utf8-code-page) honor the declaration. The JDK 17 native launcher can then locate its runtime in paths outside the system code page before Java options take effect. The offline check reads the declaration back from the packaged EXE.
+
 From the source root (no account, publish, application or network access during packaging):
 
 ```powershell

@@ -37,7 +37,7 @@ internal class ReleaseMeter(private val control: TransferControl, private val na
 internal class ReleaseTransfer(private val release: Release, destination: Path, stateHome: Path,
                               private val launcher: LauncherUpdateImage? = null,
                               private val priority: DownloadPriority = DownloadPriority.GITHUB,
-                              private val open: (URI) -> HttpsURLConnection = Releases::connect) : ManagedTransfer {
+                              private val open: (URI) -> HttpsURLConnection = DownloadHttp::connect) : ManagedTransfer {
     private val root = destination.toAbsolutePath().normalize()
     private val index = ReleaseIndex(stateHome.toAbsolutePath().normalize(), root, release,
         if (launcher == null) ReleaseWorkspaceKind.ENGINE else ReleaseWorkspaceKind.LAUNCHER)
@@ -78,7 +78,9 @@ internal class ReleaseTransfer(private val release: Release, destination: Path, 
 
     private fun stageArchive(w: ReleaseWorkspace, control: TransferControl, log: (String) -> Unit): StagedArchive {
         val slots = priority.sources().associateWith { Slot(w, it, control) }
-        slots.values.firstNotNullOfOrNull { it.openComplete("${it.source} · 本地缓存") }?.let { return it }
+        slots.values.firstNotNullOfOrNull {
+            try { it.openComplete("${it.source} · 本地缓存") } catch (_: IOException) { null }
+        }?.let { return it }
         return Releases.cycleSources("下载 ${release.name}", priority, log, control) { route, detail ->
             val slot = slots.getValue(route)
             control.retainPartialProgress(true)
@@ -146,10 +148,19 @@ internal class ReleaseTransfer(private val release: Release, destination: Path, 
                     get("total")?.toLongOrNull() == size &&
                     (get("ranges") == null || retainedRanges()?.finished() == true)
                 // Some proxies return HTTP 200 with a text or HTML error instead of the asset.
-                val signature = if (release.build?.adapter == DarnerAdapter) "MZ" else "PK\u0003\u0004"
+                val signature = "PK\u0003\u0004"
                 val head = ByteBuffer.allocate(signature.length)
                 if (valid && lease.read(head) == head.capacity() && head.array().contentEquals(signature.toByteArray()))
+                {
+                    if (release.build?.adapter == VodkaAdapter) {
+                        val expected = Releases.vodkaDigest(release, proxy, control, open)
+                        if (fileDigest(file) != expected) {
+                            reset()
+                            throw IOException("VODKA ZIP 与同版 SHA256SUMS.txt 不符")
+                        }
+                    }
                     return StagedArchive(this, lease, detail)
+                }
                 reset()
             } catch (t: Throwable) {
                 lease.close(); throw t
@@ -224,7 +235,7 @@ internal class ReleaseTransfer(private val release: Release, destination: Path, 
 
         private fun receive(offset: Long, tag: String?, detail: String, allowParallel: Boolean = false): BodyReceipt {
             val headers = if (tag == null) emptyMap() else mapOf("Range" to "bytes=$offset-", "If-Range" to tag)
-            return Releases.exchange(url, proxy, false, control, headers, open) { c, status ->
+            return DownloadHttp.exchange(url, proxy, HttpContent.RELEASE_FILE, control, headers, open) { c, status ->
                 val receivedTag = c.getHeaderField("ETag")?.takeIf(releaseETag::matches)
                 val length = c.contentLengthLong.takeIf { it >= 0 }
                 val total: Long?

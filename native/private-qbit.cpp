@@ -4,6 +4,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include "win-handle.h"
 #include <shellapi.h>
 #include <tlhelp32.h>
 #include <winternl.h>
@@ -17,14 +18,7 @@
 #pragma comment(lib, "advapi32.lib")
 
 namespace {
-struct Handle {
-    HANDLE h;
-    explicit Handle(HANDLE v = nullptr) : h(v) {}
-    ~Handle() { if (h && h != INVALID_HANDLE_VALUE) CloseHandle(h); }
-    Handle(const Handle&) = delete;
-    Handle& operator=(const Handle&) = delete;
-    HANDLE release() { HANDLE v = h; h = nullptr; return v; }
-};
+using victory::Handle;
 void require(bool ok, const char* why) { if (!ok) throw std::runtime_error(why); }
 void check(BOOL ok, const char* why) {
     if (!ok) { auto err = GetLastError(); throw std::runtime_error(std::string(why) + " (Win32 " + std::to_string(err) + ")"); }
@@ -150,10 +144,10 @@ extern "C" JNIEXPORT void JNICALL Java_launcher_QbitKernel_spawn(JNIEnv* e, jobj
             if (!cmd.empty()) cmd += L' '; cmd += L'"' + a + L'"';
         }
         auto dir = av.front().substr(0, av.front().find_last_of(L'\\'));
-        Handle job(CreateJobObjectW(nullptr, nullptr)); check(job.h != nullptr, "CreateJobObject");
+        Handle job(CreateJobObjectW(nullptr, nullptr)); check(job.value != nullptr, "CreateJobObject");
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{}; limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        check(SetInformationJobObject(job.h, JobObjectExtendedLimitInformation, &limits, sizeof(limits)), "SetInformationJobObject");
-        Attrs attrs; check(UpdateProcThreadAttribute(attrs.p, 0, PROC_THREAD_ATTRIBUTE_JOB_LIST, &job.h, sizeof(HANDLE), nullptr, nullptr), "Set atomic process job");
+        check(SetInformationJobObject(job.value, JobObjectExtendedLimitInformation, &limits, sizeof(limits)), "SetInformationJobObject");
+        Attrs attrs; check(UpdateProcThreadAttribute(attrs.p, 0, PROC_THREAD_ATTRIBUTE_JOB_LIST, &job.value, sizeof(HANDLE), nullptr, nullptr), "Set atomic process job");
         DWORD64 policy = PROCESS_CREATION_MITIGATION_POLICY_EXTENSION_POINT_DISABLE_ALWAYS_ON
                        | PROCESS_CREATION_MITIGATION_POLICY_IMAGE_LOAD_NO_REMOTE_ALWAYS_ON;
         check(UpdateProcThreadAttribute(attrs.p, 0, PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY, &policy, sizeof(policy), nullptr, nullptr), "Restrict private image loading");
@@ -163,7 +157,7 @@ extern "C" JNIEXPORT void JNICALL Java_launcher_QbitKernel_spawn(JNIEnv* e, jobj
                              EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
                              env.data(), system.c_str(), &si.StartupInfo, &pi), "Create contained qBittorrent");
         Handle process(pi.hProcess), thread(pi.hThread);
-        jlong values[] = {reinterpret_cast<jlong>(job.h), reinterpret_cast<jlong>(process.h), pi.dwProcessId, ticks(process.h)};
+        jlong values[] = {reinterpret_cast<jlong>(job.value), reinterpret_cast<jlong>(process.value), pi.dwProcessId, ticks(process.value)};
         e->SetLongArrayRegion(out, 0, 4, values);
         if (!e->ExceptionCheck()) { job.release(); process.release(); } // ownership transferred, no JNI global refs
     } catch (const std::exception& ex) { fail(e, ex.what()); }
@@ -191,14 +185,14 @@ extern "C" JNIEXPORT void JNICALL Java_launcher_QbitKernel_finish(JNIEnv* e, job
 extern "C" JNIEXPORT jlongArray JNICALL Java_launcher_QbitKernel_candidates(JNIEnv* e, jobject) {
     try {
         // Image name is a read-only discovery filter, NEVER termination authority.
-        Handle snap(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)); check(snap.h != INVALID_HANDLE_VALUE, "Create process snapshot");
-        PROCESSENTRY32W entry{}; entry.dwSize = sizeof(entry); check(Process32FirstW(snap.h, &entry), "Read process snapshot");
+        Handle snap(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)); check(snap.value != INVALID_HANDLE_VALUE, "Create process snapshot");
+        PROCESSENTRY32W entry{}; entry.dwSize = sizeof(entry); check(Process32FirstW(snap.value, &entry), "Read process snapshot");
         std::vector<jlong> found;
         do {
             if (_wcsicmp(entry.szExeFile, L"qbittorrent.exe") == 0) {
                 require(found.size() < 256, "Too many qBittorrent candidates"); found.push_back(entry.th32ProcessID);
             }
-        } while (Process32NextW(snap.h, &entry));
+        } while (Process32NextW(snap.value, &entry));
         require(GetLastError() == ERROR_NO_MORE_FILES, "Incomplete process snapshot");
         auto n = static_cast<jsize>(found.size()); auto out = e->NewLongArray(n);
         if (out && n) e->SetLongArrayRegion(out, 0, n, found.data()); return out;
@@ -206,10 +200,10 @@ extern "C" JNIEXPORT jlongArray JNICALL Java_launcher_QbitKernel_candidates(JNIE
 }
 extern "C" JNIEXPORT jobjectArray JNICALL Java_launcher_QbitKernel_inspect(JNIEnv* e, jobject, jlong pid) {
     try {
-        Handle h(openPid(pid, 0)); if (!h.h || exited(h.h)) return nullptr;
+        Handle h(openPid(pid, 0)); if (!h.value || exited(h.value)) return nullptr;
         try {
-            if (!sameUser(h.h)) return nullptr;
-            auto av = args(h.h); av.insert(av.begin(), image(h.h)); av.insert(av.begin(), std::to_wstring(ticks(h.h)));
+            if (!sameUser(h.value)) return nullptr;
+            auto av = args(h.value); av.insert(av.begin(), image(h.value)); av.insert(av.begin(), std::to_wstring(ticks(h.value)));
             auto out = e->NewObjectArray(static_cast<jsize>(av.size()), e->FindClass("java/lang/String"), nullptr);
             if (!out) return nullptr;
             for (jsize i = 0; i < static_cast<jsize>(av.size()); ++i) {
@@ -217,23 +211,23 @@ extern "C" JNIEXPORT jobjectArray JNICALL Java_launcher_QbitKernel_inspect(JNIEn
                 e->SetObjectArrayElement(out, i, s); e->DeleteLocalRef(s); if (e->ExceptionCheck()) return nullptr;
             }
             return out;
-        } catch (...) { if (exited(h.h)) return nullptr; throw; }
+        } catch (...) { if (exited(h.value)) return nullptr; throw; }
     } catch (const std::exception& ex) { fail(e, ex.what()); return nullptr; }
 }
 extern "C" JNIEXPORT jboolean JNICALL Java_launcher_QbitKernel_waitMatch(JNIEnv* e, jobject, jlong pid, jlong born, jint ms) {
-    try { Handle h(openPid(pid, 0)); return !h.h || ticks(h.h) != born || exited(h.h, ms); }
+    try { Handle h(openPid(pid, 0)); return !h.value || ticks(h.value) != born || exited(h.value, ms); }
     catch (const std::exception& ex) { fail(e, ex.what()); return false; }
 }
 extern "C" JNIEXPORT void JNICALL Java_launcher_QbitKernel_stopMatch(JNIEnv* e, jobject, jlong pid, jlong born,
                                         jstring exe, jstring profile, jstring name, jint port) {
     try {
         auto av = expected(e, exe, profile, name, port);
-        Handle h(openPid(pid, PROCESS_TERMINATE)); if (!h.h || exited(h.h) || ticks(h.h) != born) return;
+        Handle h(openPid(pid, PROCESS_TERMINATE)); if (!h.value || exited(h.value) || ticks(h.value) != born) return;
         // Recheck all identity evidence on THIS handle, then use only this same handle.
         try {
-            require(sameUser(h.h) && _wcsicmp(image(h.h).c_str(), av.front().c_str()) == 0 && args(h.h) == av, "Private process identity changed");
-            check(TerminateProcess(h.h, 1), "Stop abandoned private qBittorrent");
-            require(exited(h.h, 5000), "Cannot confirm abandoned qBittorrent exit");
-        } catch (...) { if (exited(h.h)) return; throw; }
+            require(sameUser(h.value) && _wcsicmp(image(h.value).c_str(), av.front().c_str()) == 0 && args(h.value) == av, "Private process identity changed");
+            check(TerminateProcess(h.value, 1), "Stop abandoned private qBittorrent");
+            require(exited(h.value, 5000), "Cannot confirm abandoned qBittorrent exit");
+        } catch (...) { if (exited(h.value)) return; throw; }
     } catch (const std::exception& ex) { fail(e, ex.what()); }
 }

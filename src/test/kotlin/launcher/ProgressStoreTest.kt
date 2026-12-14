@@ -13,9 +13,10 @@ class ProgressStoreTest {
 
     private fun plan(larp: Boolean): RuntimePlan {
         val game = Files.writeString(root.resolve(GAME), "dummy")
+        fakeManifest(game)
         val engines = root.resolve("engines")
         val engine = if (larp) importEngine(fakeLarp(root.resolve("original")), engines)
-            else DarnerAdapter.inspect(Files.writeString(root.resolve("darner.exe"), "dummy"))
+            else importEngine(fakeVodka(root.resolve("vodka-src")), engines)
         return planLaunch(engine.build.adapter, engine.exe, game, larpEntry.choices.first(), data, engines)
     }
 
@@ -27,6 +28,33 @@ class ProgressStoreTest {
         for (part in listOf("saves", "storage"))
             assertEquals(text + part, Files.readString(folder.resolve("$part/slot")))
     }
+    @Test fun importBacksUpEachContentOnceAndKeepsThePreviousPairAvailable() {
+        val source = root.resolve("from")
+        writePair(store.current, "before")
+        writePair(source, "after")
+        store.importPair(source, false) { true }
+        checkPair(store.current, "after")
+        checkPair(source, "after")
+        val snapshots = Files.list(store.backups).use { it.toList() }
+        assertEquals(2, snapshots.size)
+        assertEquals(setOf("beforesaves", "aftersaves"),
+            snapshots.map { Files.readString(it.resolve("saves/slot")) }.toSet())
+    }
+
+    @Test fun changedProgressDuringConfirmationIsNotReplaced() {
+        val source = root.resolve("incoming")
+        writePair(store.current, "before")
+        writePair(source, "after")
+        assertFailsWith<IllegalStateException> {
+            store.importPair(source, false) {
+                writePair(store.current, "newer")
+                true
+            }
+        }
+        checkPair(store.current, "newer")
+        checkPair(source, "after")
+    }
+
     // Unlink before JUnit recursively cleans its isolated temp folder.
     private fun unlink(folder: Path) {
         for (name in listOf("saves", "storage")) {
@@ -38,20 +66,20 @@ class ProgressStoreTest {
     }
 
     @Test fun actualWindowsJunctionsShareBothDirectionsAndRestoreAnIntactSnapshot() {
-        val darner = plan(false)
+        val vodka = plan(false)
         val larp = plan(true)
-        writePair(darner.profile, "first")
-        Files.writeString(darner.profile.resolve("settings.ini"), "private")
+        writePair(vodka.profile, "first")
+        Files.writeString(vodka.profile.resolve("settings.ini"), "private")
         try {
-            store.bind(darner) { error("no conflict") }
+            store.bind(vodka) { error("no conflict") }
             store.bind(larp) { error("no conflict") }
             checkPair(larp.profile, "first")
             assertTrue(Files.notExists(larp.profile.resolve("settings.ini")))
             val saved = store.backupNow()
             writePair(larp.profile, "second")
-            store.bind(darner) { false }
-            checkPair(darner.profile, "second")
-            writePair(darner.profile, "third")
+            store.bind(vodka) { false }
+            checkPair(vodka.profile, "second")
+            writePair(vodka.profile, "third")
             checkPair(larp.profile, "third")
             store.importPair(saved, true) { true }
             checkPair(larp.profile, "first")
@@ -59,62 +87,66 @@ class ProgressStoreTest {
             checkPair(exported, "first")
             Files.writeString(saved.resolve("storage/slot"), "modified")
             assertFails { store.importPair(saved, true) { true } }
-            checkPair(darner.profile, "first")
-            Files.createDirectory(darner.profile.resolve("import-pending"))
-            assertFails { store.bind(darner) { true } }
+            checkPair(vodka.profile, "first")
+            Files.createDirectory(vodka.profile.resolve("import-pending"))
+            assertFails { store.bind(vodka) { true } }
             Files.delete(larp.profile.resolve("saves"))
             Files.createDirectory(larp.profile.resolve("saves"))
             assertFails { store.bind(larp) { true } }
             checkPair(store.current, "first")
-        } finally { unlink(darner.profile); unlink(larp.profile) }
+        } finally { unlink(vodka.profile); unlink(larp.profile) }
     }
 
-    @Test fun separateProfilesSwitchOnlyLarpAndDoNotBindOtherDarnerProfiles() {
-        val darner = plan(false)
+    @Test fun bothTranslatorsSwitchRegisteredProfilesWithoutTouchingOtherData() {
+        val vodka = plan(false)
         val larp = plan(true)
         val second = ProgressStore(data, "p2")
-        val other = darner.profile.resolve("profiles/p2")
-        writePair(other, "other")
-        writePair(darner.profile, "first")
+        writePair(second.current, "other")
+        writePair(vodka.profile, "first")
         try {
-            store.bind(darner) { true }
+            store.bind(vodka) { true }
             store.bind(larp) { true }
-            second.bind(darner) { true }
+            assertEquals(listOf("main", "p2"), store.profiles())
+            second.bind(vodka) { true }
+            checkPair(larp.profile, "first")
             second.bind(larp) { true }
             checkPair(larp.profile, "other")
-            checkPair(darner.profile, "first")
+            checkPair(vodka.profile, "other")
             store.bind(larp) { true }
+            store.bind(vodka) { true }
             checkPair(larp.profile, "first")
-            checkPair(other, "other")
-        } finally { unlink(darner.profile); unlink(larp.profile); unlink(other) }
+            checkPair(vodka.profile, "first")
+            checkPair(second.current, "other")
+            assertFails { ProgressStore(data, "missing").bind(vodka) { true } }
+        } finally { unlink(vodka.profile); unlink(larp.profile) }
     }
 
     @Test fun secondLinkFailurePreservesTheOriginalPair() {
-        val darner = plan(false)
-        writePair(darner.profile, "original")
+        val vodka = plan(false)
+        writePair(vodka.profile, "original")
         var count = 0
         val failing = ProgressStore(data) { link, target ->
             if (++count == 2) error("simulated failure")
             createJunction(link, target)
         }
-        assertFails { failing.bind(darner) { true } }
+        assertFails { failing.bind(vodka) { true } }
         assertEquals(2, count)
-        checkPair(darner.profile, "original")
+        checkPair(vodka.profile, "original")
         checkPair(store.current, "original")
-        assertTrue(TorrentFiles.attrs(darner.profile.resolve("saves")).isDirectory)
+        assertTrue(LocalFiles.attrs(vodka.profile.resolve("saves")).isDirectory)
     }
 
     @Test fun incompleteAndConflictingProgressAreNeverSilentlyCombined() {
-        val darner = plan(false)
+        val vodka = plan(false)
         writePair(store.current, "A")
-        Files.createDirectories(darner.profile.resolve("saves"))
-        assertFails { store.bind(darner) { true } }
-        writePair(darner.profile, "B")
+        Files.createDirectories(vodka.profile.resolve("saves"))
+        assertFails { store.bind(vodka) { true } }
+        writePair(vodka.profile, "B")
         var asked = false
-        assertFails { store.bind(darner) { asked = true; false } }
+        assertFails { store.bind(vodka) { asked = true; false } }
         assertTrue(asked)
         checkPair(store.current, "A")
-        checkPair(darner.profile, "B")
+        checkPair(vodka.profile, "B")
         assertEquals(2L, Files.list(store.backups).use { it.count() })
     }
 

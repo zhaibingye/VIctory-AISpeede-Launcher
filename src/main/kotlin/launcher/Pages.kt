@@ -57,17 +57,22 @@ import java.nio.file.Path
             else if (app.adapter == LarpAdapter)
                 OptionMenu(larpEntry, app.entry, larpEntry.choices, app::selectEntry)
             else Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Eyebrow("官方默认入口")
-                Body("主机模式和画面设置请在游戏内按 F1 或 F10 调整。")
+                Eyebrow("官方启动器")
+                Body("在 VODKA 中设置主机和画面，点 Play 开始。")
             }
         }
         if (app.adapter == LarpAdapter) Body("XSS 固定使用 Series S。XSX 入口优先沿用菜单选择，游戏内按 F10 调整。")
         Actions {
-            Action("启动游戏", app::launch, app.canLaunch, primary = true, symbol = Mark.PLAY)
+            Action(if (app.adapter == VodkaAdapter) "打开 VODKA" else "启动游戏", app::launch, app.canLaunch, primary = true, symbol = Mark.PLAY)
             Action("管理存档", { app.page = Section.DATA })
             Body("统一存档 · ${app.profileId}    最近备份 · ${app.lastBackup}")
         }
-        Body(app.preparingMessage ?: app.busy ?: "缺少文件时，确认后自动下载。启动前会备份当前进度。")
+        Body(app.preparingMessage ?: app.busy ?: when {
+            app.adapter == VodkaAdapter -> "打开时自动同步路径、备份进度并补齐 D3D12。请在这里更换目录，退出游戏后再关闭 VODKA。"
+            app.localVersions.any { it.exe == app.engine && it.build == EngineBuild(LarpAdapter, "NVIDIA") } ->
+                "启动前会备份进度。每次按显存覆盖 NVIDIA 驱动中的 Shader Heap，自定义值会被替换，跨版本生效。拒绝授权仍可启动。"
+            else -> "缺少文件时，确认后自动下载。启动前会备份当前进度。"
+        })
     }
     Panel("文件位置", Mark.FOLDER) {
         val entries = app.localVersions
@@ -148,17 +153,22 @@ import java.nio.file.Path
         if (engine) Panel("转译器", Mark.CHIP) {
             AdapterMenu(app)
             val localVersion = app.localVersions.firstOrNull { it.exe == app.engine }
-            Body(listOfNotNull(localVersion?.let { "当前选用：${it.label}" }, app.releaseMessage).joinToString("\n"))
             val releases = app.versions
             val selected = app.release
-            if (selected != null) {
+            val larp = app.larpSelection.takeIf { app.adapter == LarpAdapter }
+            Body(listOfNotNull(localVersion?.let { "当前选用：${it.label}" }, app.releaseMessage,
+                larp?.description).joinToString("\n"))
+            if (releases.isNotEmpty()) {
                 val items = releases.map { v ->
                     val installed = app.localVersions.any { it.matches(v) }
-                    Choice(v.key, v.label + (if (installed) " · 已安装" else ""))
+                    val badge = if (larp != null && v == selected) " · ${larp.badge}" else ""
+                    Choice(v.key, v.label + badge + (if (installed) " · 已安装" else ""))
                 }
-                ChoiceMenu("下载版本", items.first { it.value == selected.key }, items) { choice ->
+                val prompt = if (larp?.pending == true) "自动匹配中，可手动选择" else "请选择正式版本"
+                ChoiceMenu("下载版本", items.firstOrNull { it.value == selected?.key } ?: Choice("", prompt), items) { choice ->
                     releases.firstOrNull { it.key == choice.value }?.let(app::selectRelease)
                 }
+                larpIntelHint(selected?.build, selected?.tag)?.let { Body(it) }
             }
             Actions {
                 Action("检查更新", app::discover, !app.lookup)
@@ -189,6 +199,52 @@ import java.nio.file.Path
                 ManualDownloadFallback(app, launcher = true)
         }
     }
+    if (app.adapter == VodkaAdapter) VodkaRuntimePanel(app)
+}
+
+@Composable private fun VodkaRuntimePanel(app: LauncherState) {
+    val busy = app.downloads.slotInUse(DownloadKind.RUNTIME)
+    val engine = app.engine
+    var selected by remember(engine) { mutableStateOf(emptySet<VodkaRuntime>()) }
+    LaunchedEffect(engine, busy) {
+        if (!busy) app.refreshRuntimes() else selected = emptySet()
+    }
+    Panel("VODKA 运行库", Mark.CHIP, app.localVersions.firstOrNull { it.exe == engine }?.label) {
+        if (engine == null) {
+            Body("安装或选用一个本地版本后，可在这里管理组件。首次打开时自动补齐 D3D12。")
+        } else {
+            Body("组件只安装到当前版本。D3D12 会自动补齐，其他组件按需勾选。请在官方界面启用相应功能。")
+            if (app.runtimeNote.isNotBlank()) Body(app.runtimeNote)
+            val states = app.runtimeStatus
+            for ((group, items) in VodkaRuntime.entries.filter { it in states }.groupBy { it.group }) {
+                Eyebrow(group)
+                Tiles(items, 730.dp) { item ->
+                    val status = states.getValue(item)
+                    val checked = item in selected
+                    val enabled = !busy && status != RuntimeStatus.INSTALLED
+                    Row(Modifier.fillMaxWidth().background(CanvasBg, RoundedCornerShape(10.dp))
+                        .clickable(enabled = enabled, role = Role.Checkbox) {
+                            selected = if (checked) selected - item else selected + item
+                        }.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked, null, enabled = enabled)
+                        Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
+                            Body(item.title, color = Ink)
+                            Eyebrow(item.version, Muted)
+                        }
+                        Pill(status.label, status == RuntimeStatus.INSTALLED)
+                    }
+                }
+            }
+            Actions {
+                if (busy) Action("查看安装进度", app::showDownloadCenter)
+                else {
+                    Action("重新检查", { selected = emptySet(); app.refreshRuntimes() })
+                    Action("安装或修复所选项", { app.installRuntimes(selected.toList()) },
+                        enabled = selected.isNotEmpty() && selected.all { it in states }, primary = true)
+                }
+            }
+        }
+    }
 }
 
 @Composable private fun DownloadSettings(app: LauncherState) {
@@ -205,7 +261,7 @@ import java.nio.file.Path
     Panel("启动器与转译器下载来源", Mark.DOWN) {
         val priority = app.downloadPriority
         OptionMenu(downloadPriorityOption, Choice(priority.key, priority.label), downloadPriorityOption.choices, app::setDownloadPriority)
-        Body("每轮顺序：${priority.describe()}。两个来源都失败后再试一轮。转译器和启动器更新均不核对发布方的 SHA-256。")
+        Body("每轮顺序：${priority.describe()}。两个来源都失败后再试一轮。VODKA 核对同版 SHA-256 清单，LarpCity 和启动器更新请自行确认来源。")
     }
     Panel("P2P 下载限速", Mark.SLIDERS) {
         var text by remember(app.downloadMiB) { mutableStateOf(app.downloadMiB.toString()) }
@@ -251,18 +307,24 @@ import java.nio.file.Path
             Action("导入存档", { app.importProgress(false) })
             Action("导出存档", app::exportProgress, primary = true)
         }
-        Body("在 Darner 菜单里请选择对应档案。其他档案独立保存，LarpCity 下次启动时接入这里选择的进度。")
-        Actions {
-            Action("主档案", { app.changeProfile(true) }, app.profileId != "main")
-            Action("选择 Darner 档案", { app.changeProfile(false) })
+        val ids = app.profiles.map { Choice(it, if (it == "main") "主档案 · main" else it) }
+        ChoiceMenu("当前档案", ids.firstOrNull { it.value == app.profileId } ?: Choice(app.profileId, app.profileId), ids) {
+            app.changeProfile(it.value)
         }
+        Body("下次打开转译器时接入所选进度。独立旧存档请用上方的「导入存档」，请选择同时含 saves 和 storage 的目录。")
     }
     Panel("版本缓存", Mark.CHIP) {
-        Body("各安装单独生成缓存。清理后首次启动可能需要重新编译着色器。")
+        Body("新版本首次启动时，会从同一转译器、同一显卡包的最近低版本复制着色器和管线缓存。清理后不会自动补回。")
         app.caches.forEach { info ->
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Body("${info.engine.build.adapter} · ${info.engine.label}    ${info.size}", color = Ink)
+                    Body(when {
+                        info.inheritedFrom != null -> "继承自 ${info.inheritedFrom}"
+                        info.stamp == null -> "尚未启用"
+                        info.bytes == 0L -> "暂无缓存"
+                        else -> "独立生成"
+                    })
                     SelectionContainer { Body(info.path.toString()) }
                 }
                 Action("清理", { app.clearCache(info) }, info.bytes > 0)

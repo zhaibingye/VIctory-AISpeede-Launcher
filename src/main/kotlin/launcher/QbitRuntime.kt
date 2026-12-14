@@ -27,7 +27,7 @@ internal object QbitRuntime {
         "vcruntime140.dll" to "eb1ee979bf02324712346e5bdbfc59c785388bc50d18cc2688aae4b0734915a0",
         "vcruntime140_1.dll" to "a14b4a42a2c6df04d6d53a8340816023d953406f7f3d94996c7cab30c414ff63"
     )
-    private val helpers = setOf("private-qbit.dll", "gpu-probe.exe", "launch-game.exe")
+    private val helpers = setOf("private-qbit.dll", "gpu-probe.exe", "larp-profile.exe", "launch-game.exe")
     private val ci by lazy {
         val row = Regex("([0-9a-f]{64})  ([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*)")
         val pins = mutableMapOf<String, String>()
@@ -50,7 +50,7 @@ internal object QbitRuntime {
         internal var beforeStart: (() -> Unit)? = null
         fun confirmBeforeStart() { checkNotNull(beforeStart)(); beforeStart = null }
         internal fun hash(file: Path, active: () -> Unit): String {
-            val input = Files.newInputStream(TorrentFiles.file(file), NOFOLLOW_LINKS, NOSHARE_WRITE, NOSHARE_DELETE)
+            val input = Files.newInputStream(LocalFiles.file(file), NOFOLLOW_LINKS, NOSHARE_WRITE, NOSHARE_DELETE)
             files.add(input)
             val digest = MessageDigest.getInstance("SHA-256"); val buf = ByteArray(128 * 1024)
             while (true) {
@@ -80,7 +80,7 @@ internal object QbitRuntime {
                     active()
                     val name = prefix + p.fileName.toString().lowercase(Locale.ROOT)
                     require(seen.size < 256 && seen.add(name)) { "Oversized or case-ambiguous private qBittorrent runtime" }
-                    val attrs = TorrentFiles.attrs(p)
+                    val attrs = LocalFiles.attrs(p)
                     when {
                         name in dirs || (!dynamic && name == "translations") -> {
                             require(attrs.isDirectory); inspect(p, "$name/")

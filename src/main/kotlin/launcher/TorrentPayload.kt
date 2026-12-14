@@ -31,7 +31,7 @@ internal object TorrentPayload {
         }
         val pw = "thankyoucyberleek".toCharArray()
         try {
-            ZipFile(TorrentFiles.file(archive).toFile(), pw).use { zip ->
+            ZipFile(LocalFiles.file(archive).toFile(), pw).use { zip ->
                 require(!zip.isSplitArchive && zip.isEncrypted) { "Expected a single encrypted payload ZIP" }
                 val headers = zip.fileHeaders
                 require(headers.size in 1..100000) { "Invalid payload entry count" }
@@ -83,7 +83,7 @@ internal object TorrentPayload {
                 for (dir in directories) { active(); o.mkdir(image.resolve(dir)) }
                 fun copy(input: InputStream, rel: Path, size: Long) {
                     val target = image.resolve(rel)
-                    TorrentFiles.directories(target.parent, false)
+                    LocalFiles.directories(target.parent, false)
                     require(Files.getFileStore(image).usableSpace >= size) { "Insufficient space for $rel" }
                     var opened = false
                     try { checkedCopy(input, target, size, active, { if (rel != receipt) meter(it, rel.toString()) }, { opened = true }) }
@@ -95,9 +95,9 @@ internal object TorrentPayload {
                 for ((rel, entry) in base) {
                     active(); if (rel in overlays) continue
                     val target = image.resolve(rel)
-                    val source = TorrentFiles.file(game.resolve(entry.rel))
+                    val source = LocalFiles.file(game.resolve(entry.rel))
                     require(Files.size(source) == entry.size) { "Game file size changed: $source" }
-                    TorrentFiles.directories(target.parent, false)
+                    LocalFiles.directories(target.parent, false)
                     val linked = try { Files.createLink(target, source); true }
                     catch (e: FileAlreadyExistsException) { throw e }
                     catch (_: FileSystemException) { false }
@@ -105,7 +105,7 @@ internal object TorrentPayload {
                     if (linked) o.created(target) else Files.newInputStream(source, NOFOLLOW_LINKS).use { copy(it, rel, entry.size) }
                     done += entry.size; meter(0, rel.toString())
                 }
-                require(Files.size(TorrentFiles.file(image.resolve(exe))) > 0) { "Game executable is empty" }
+                require(Files.size(LocalFiles.file(image.resolve(exe))) > 0) { "Game executable is empty" }
                 val bytes = "${o.id}\n${exe.toString().replace('\\', '/')}".toByteArray()
                 bytes.inputStream().use { copy(it, receipt, bytes.size.toLong()) }
                 meter(0, "组装完成", true)

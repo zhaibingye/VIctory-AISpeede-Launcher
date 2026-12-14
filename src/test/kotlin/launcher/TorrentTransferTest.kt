@@ -42,8 +42,8 @@ class TorrentTransferTest {
         fun useOldLayout(): Path {
             val old = torrentJobPath(record, id, false)
             Files.move(checkNotNull(profile), old); profile = old
-            val legacy = JsonParser.parseString(TorrentFiles.read(record)).asJsonObject.apply { addProperty("version", 1) }
-            TorrentFiles.save(record, legacy.toString())
+            val legacy = JsonParser.parseString(LocalFiles.read(record)).asJsonObject.apply { addProperty("version", 1) }
+            LocalFiles.save(record, legacy.toString())
             return old
         }
         init {
@@ -274,7 +274,7 @@ class TorrentTransferTest {
         Files.delete(short); Files.move(oldJob, short) // interruption after rename, before ledger save
         pause(job) { it.detail.startsWith("downloading · ") }
         check(profile == short && starts == 2 && added == 2)
-        check(JsonParser.parseString(TorrentFiles.read(record)).asJsonObject["version"].asInt == 2)
+        check(JsonParser.parseString(LocalFiles.read(record)).asJsonObject["version"].asInt == 2)
     }
 
     @Test fun legacyPairCleanupWorksEvenAfterControlRecordWasRemoved() = fixture {

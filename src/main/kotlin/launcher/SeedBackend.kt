@@ -38,7 +38,7 @@ internal class SeedBackend(private val tools: Path, private val state: Path, pri
             val pinned = listOf(first.dest.resolve(SeedInstall.NAME).resolve(TorrentPayload.RECEIPT), exe,
                 first.job.resolve("seed.json"), first.job.resolve("game.torrent"), first.job.resolve("archive.torrent"))
             fun pinnedAt(i: Int, body: () -> Unit) {
-                if (i == pinned.size) body() else FileChannel.open(TorrentFiles.file(pinned[i]), READ, NOFOLLOW_LINKS, NOSHARE_WRITE, NOSHARE_DELETE).use { pinnedAt(i + 1, body) }
+                if (i == pinned.size) body() else FileChannel.open(LocalFiles.file(pinned[i]), READ, NOFOLLOW_LINKS, NOSHARE_WRITE, NOSHARE_DELETE).use { pinnedAt(i + 1, body) }
             }
             pinnedAt(0) {
                 val loc = locate(exe); require(loc.id == first.id)

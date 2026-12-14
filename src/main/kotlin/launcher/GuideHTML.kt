@@ -12,7 +12,7 @@ internal fun openGuideCopy(page: GuidePageId) {
 
 internal fun writeGuideCopy(page: GuidePageId, root: Path): Path {
     val file = root.resolve("Guides/VIctory-Guide.html")
-    TorrentFiles.save(file, guideHtml(page))
+    LocalFiles.save(file, guideHtml(page))
     return file
 }
 

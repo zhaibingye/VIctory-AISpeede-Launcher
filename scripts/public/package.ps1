@@ -12,6 +12,7 @@ See BUILD.md for pinned EE/CRT inputs, archive recovery and preflight. Never rep
 param([switch]$PreflightOnly, [string]$PortableZip, [string]$PortableSha256, [string]$RawArtifact, [string]$VSIX, [string]$SevenZip)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/support/EE-Runtime.ps1"
+. "$PSScriptRoot/support/Launcher-Image.ps1"
 # Resolve user-supplied input paths before entering the isolated build directory.
 foreach ($key in 'PortableZip','RawArtifact','VSIX','SevenZip') {
     $value = Get-Variable -Name $key -ValueOnly
@@ -59,9 +60,9 @@ function Require-SameList([string[]]$Expected, [string[]]$Actual, $label) {
     $diff = Compare-Object -CaseSensitive -ReferenceObject $Expected -DifferenceObject $Actual
     if ($diff) { throw "Unexpected $label inventory: $($diff | Out-String)" }
 }
-$jdkModules = 'java.desktop,java.compiler,java.instrument,java.sql,java.net.http,jdk.crypto.ec,jdk.unsupported,jdk.charsets,jdk.localedata,jdk.accessibility,jdk.security.auth'
-$resources = @('launcher-version.txt','apply-update.ps1','ee-ci-runtime.sha256','tracker.txt','donate/wx.png','donate/zfb.jpg','icons/launcher.svg','community/qq-group.png','icons/mark-github-24.svg','icons/octicons-LICENSE.txt')
-$helpers = @('gpu-probe.exe','launch-game.exe','private-qbit.dll')
+$jdkModules = Get-LauncherModules
+$resources = @('launcher-version.txt', 'vodka-runtimes.txt', 'apply-update.ps1','ee-ci-runtime.sha256','tracker.txt','donate/wx.png','donate/zfb.jpg','icons/launcher.svg','community/qq-group.png','icons/mark-github-24.svg','icons/octicons-LICENSE.txt')
+$helpers = Get-LauncherHelpers
 $notices = @('Apache-2.0.txt','JVM-SOURCES.tsv','kotlin-boost_LICENSE.txt','kotlin-COPYRIGHT.txt','kotlin-guava_license.txt','kotlin-gwt_license.txt','kotlin-threetenbp_license.txt','kotlinx-atomicfu-NOTICE.txt','kotlinx-coroutines-NOTICE.txt','kotlinx-serialization-NOTICE.txt','qBittorrent-AUTHORS.txt','qBittorrent-COPYING.GPLv2.txt','qBittorrent-COPYING.GPLv3.txt','qBittorrent-COPYING.txt','README.txt','skia-LICENSE.txt','skiko-NOTICE.txt','SOURCES.md') + @(
     'd3d12allocator-LICENSE.txt','expat-COPYING.txt','harfbuzz-COPYING.txt','icu-LICENSE.txt','libjpeg-turbo-LICENSE.md','libjpeg-turbo-README.ijg','libpng-LICENSE.txt','libwebp-COPYING.txt','libwebp-PATENTS.txt','README.txt','skia-expat-adapter-LICENSE.txt','skia-harfbuzz-adapter-LICENSE.txt','skia-wuffs-adapter-LICENSE.txt','zlib-LICENSE.txt' | ForEach-Object { "skia/$_" }
 )
@@ -83,11 +84,11 @@ try {
     Assert-PublicImports $eeStage $ee $crt
     if ($PreflightOnly) { Write-Host "PASS: $($ee.Count) upstream files + $($crt.Count) Microsoft DLLs verified; no app image or release ZIP built."; return }
     # Isolated build tree: no old class/resource/object files, app image, global user prefs or downloads.
-    foreach ($rel in 'build.gradle','settings.gradle','scripts/build-native.ps1','scripts/MakeLauncherIcon.java','native/gpu-probe.cpp','native/launch-game.cpp','native/private-qbit.cpp') { Copy-Plain "$root/$rel" "$project/$rel" }
+    foreach ($rel in 'build.gradle','settings.gradle','scripts/build-native.ps1','scripts/MakeLauncherIcon.java','native/win-handle.h','native/gpu-probe.cpp','native/larp-profile.cpp','native/launch-game.cpp','native/private-qbit.cpp') { Copy-Plain "$root/$rel" "$project/$rel" }
     $kt = 'src/main/kotlin/launcher'; Assert-PlainPath "$root/$kt"
     foreach ($src in (Get-ChildItem -LiteralPath "$root/$kt" -File -Filter *.kt)) { Copy-Plain $src.FullName "$project/$kt/$($src.Name)" }
     foreach ($rel in $resources) { Copy-Plain "$root/src/main/resources/$rel" "$project/src/main/resources/$rel" }
-    foreach ($rel in 'docs/getting-started.md','docs/controls/README.md','docs/controls/darner.md','docs/controls/larpcity.md','docs/controls/gamepad.md','docs/controls/flight.md') {
+    foreach ($rel in 'docs/getting-started.md','docs/controls/README.md','docs/controls/vodka.md','docs/controls/larpcity.md','docs/controls/gamepad.md','docs/controls/flight.md') {
         Copy-Plain "$root/$rel" "$project/$rel"
     }
     & "$env:SystemRoot/System32/tar.exe" -xf $jdkArchive -C $work
@@ -115,11 +116,7 @@ try {
     & "$jdk/bin/java.exe" '-Djava.awt.headless=true' '-Dfile.encoding=UTF-8' -cp "$inputDir/*" "$project/scripts/MakeLauncherIcon.java" "$work/V.ico"
     if ($LASTEXITCODE) { throw 'Failed to render launcher icon.' }
     Assert-PlainPath "$root/NOTICE.txt"
-    $copyright = Get-Content -LiteralPath "$root/NOTICE.txt" -Encoding UTF8 | Where-Object { $_ -match '^Copyright \(C\) .+$' } | Select-Object -First 1
-    if (!$copyright) { throw 'Missing author notice.' }
-    $author = $copyright.Substring('Copyright (C) '.Length).Trim()
-    & "$jdk/bin/jpackage.exe" --type app-image --name $name --dest "$work/image" --input $inputDir --icon "$work/V.ico" --app-version $version --vendor $author --copyright $copyright --main-jar launcher.jar --main-class launcher.MainKt --add-modules $jdkModules --jlink-options '--strip-native-commands --strip-debug --no-man-pages --no-header-files --compress=2' --java-options '-Dfile.encoding=UTF-8' --java-options '-Djava.io.tmpdir=$APPDIR/../LauncherData/Temp'
-    if ($LASTEXITCODE) { throw 'jpackage failed.' }
+    New-LauncherImage -Jdk $jdk -Name $name -Destination "$work/image" -InputDirectory $inputDir -Icon "$work/V.ico" -Version $version -Notice "$root/NOTICE.txt"
     foreach ($rel in $helpers) { Copy-Plain "$project/build/native/$rel" "$image/tools/$rel" }
     foreach ($rel in $allRuntime) { Copy-Plain "$eeStage/$rel" "$image/tools/$rel" }
     Assert-PinnedFiles "$image/tools" $ee; Assert-PinnedFiles "$image/tools" $crt

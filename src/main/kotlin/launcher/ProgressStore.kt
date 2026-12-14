@@ -13,18 +13,20 @@ import java.util.UUID
 
 internal object GameLock {
     fun <T> use(data: Path, work: () -> T): T {
-        val path = TorrentFiles.directories(data).resolve("game.lock")
-        if (!Files.notExists(path, NOFOLLOW_LINKS)) TorrentFiles.file(path)
+        val path = LocalFiles.directories(data).resolve("game.lock")
+        if (!Files.notExists(path, NOFOLLOW_LINKS)) LocalFiles.file(path)
         val file = try { FileChannel.open(path, CREATE, WRITE, NOFOLLOW_LINKS, NOSHARE_READ, NOSHARE_WRITE, NOSHARE_DELETE) }
         catch (e: IOException) { throw IOException("游戏或数据操作尚未结束，无法独占 $path。请先退出游戏。", e) }
         return file.use {
             val active = ProcessHandle.allProcesses().use { processes ->
                 processes.anyMatch { process ->
                     val name = pathFrom(process.info().command().orElse(null))?.fileName?.toString()
-                    adapters.any { it.binary.equals(name, ignoreCase = true) }
+                    // Legacy installations can still have junctions into the same library.
+                    adapters.any { it.binary.equals(name, true) } || VODKA_CORE.equals(name, true) ||
+                        "darner.exe".equals(name, true)
                 }
             }
-            require(!active) { "检测到 Darner 或 LarpCity 正在运行，请先退出游戏。" }
+            require(!active) { "转译器仍在运行，请先退出游戏和官方界面。" }
             work()
         }
     }
@@ -38,8 +40,8 @@ private fun isLink(path: Path) = !missing(path) && (Files.getAttribute(path, "do
 
 internal fun createJunction(link: Path, target: Path) {
     require(missing(link))
-    TorrentFiles.directories(link.parent, false)
-    TorrentFiles.directories(target, false)
+    LocalFiles.directories(link.parent, false)
+    LocalFiles.directories(target, false)
     val ps = Path.of(System.getenv("SystemRoot"), "System32/WindowsPowerShell/v1.0/powershell.exe")
     val command = ProcessBuilder(ps.toString(), "-NoProfile", "-NonInteractive", "-Command",
         "\$ErrorActionPreference='Stop'; New-Item -ItemType Junction -Path \$env:LINK_DEST -Target \$env:LINK_SOURCE | Out-Null")
@@ -57,7 +59,7 @@ private data class Manifest(val hash: String, val bytes: Long, val time: Long, v
 
 private fun manifest(root: Path, copyTo: Path? = null): Manifest? {
     if (missing(root)) return null
-    TorrentFiles.directories(root, false)
+    LocalFiles.directories(root, false)
     if (pair.all { missing(root.resolve(it)) }) return null
     require(pair.all { !missing(root.resolve(it)) }) { "存档不完整，必须同时包含 saves 和 storage：$root" }
     val list = sortedMapOf<String, String>()
@@ -67,7 +69,7 @@ private fun manifest(root: Path, copyTo: Path? = null): Manifest? {
     for (name in pair) for (p in inventoryTree(root.resolve(name))) {
         val rel = root.relativize(p)
         val target = copyTo?.resolve(rel)
-        val attrs = TorrentFiles.attrs(p)
+        val attrs = LocalFiles.attrs(p)
         if (attrs.isDirectory) {
             list[rel.toString()] = "dir"
             if (target != null) Files.createDirectory(target)
@@ -98,9 +100,25 @@ internal class ProgressStore(private val data: Path, val id: String = "main",
     private val registry = data.resolve("Bindings")
     private val initialized = registry.resolve("$id.initialized")
 
+    fun profiles(): List<String> {
+        val home = current.parent
+        val names = linkedSetOf("main", id)
+        if (!missing(home)) Files.newDirectoryStream(LocalFiles.directories(home, false)).use { dirs ->
+            for (dir in dirs) {
+                val name = dir.fileName.toString()
+                if (!name.startsWith('.') && runCatching {
+                    TorrentFiles.relative(name)
+                    LocalFiles.attrs(dir).isDirectory &&
+                        pair.all { LocalFiles.attrs(dir.resolve(it)).isDirectory }
+                }.getOrDefault(false)) names.add(name)
+            }
+        }
+        return names.toList().sorted()
+    }
+
     fun lastBackup(): Path? {
         if (missing(backups)) return null
-        return Files.newDirectoryStream(TorrentFiles.directories(backups, false)).use { children ->
+        return Files.newDirectoryStream(LocalFiles.directories(backups, false)).use { children ->
             children.filter { !it.fileName.toString().startsWith(".") && Files.isRegularFile(it.resolve("sha256"), NOFOLLOW_LINKS) }
                 .maxByOrNull { it.fileName.toString() }
         }
@@ -113,14 +131,14 @@ internal class ProgressStore(private val data: Path, val id: String = "main",
     }
 
     private fun backup(source: Path, info: Manifest, force: Boolean = false): Path {
-        val root = TorrentFiles.directories(backups)
+        val root = LocalFiles.directories(backups)
         val previous = lastBackup()
-        if (!force && previous != null && TorrentFiles.read(previous.resolve("sha256")) == info.hash &&
+        if (!force && previous != null && LocalFiles.read(previous.resolve("sha256")) == info.hash &&
             manifest(previous)?.hash == info.hash) return previous
         val stage = Files.createTempDirectory(root, ".backup-")
         val folder = stage.resolve("snapshot")
         copyPair(source, folder, info)
-        TorrentFiles.save(folder.resolve("sha256"), info.hash)
+        LocalFiles.save(folder.resolve("sha256"), info.hash)
         val result = Files.move(folder, root.resolve(uniqueName()))
         Files.delete(stage)
         return result
@@ -130,24 +148,27 @@ internal class ProgressStore(private val data: Path, val id: String = "main",
 
     fun export(parent: Path): Path {
         require(!parent.startsWith(data)) { "请选择启动器数据目录以外的位置。" }
-        val output = TorrentFiles.directories(parent, false).resolve("$TITLE_ID-${uniqueName()}")
+        val output = LocalFiles.directories(parent, false).resolve("$TITLE_ID-${uniqueName()}")
         val info = checkNotNull(readCurrent()) { "尚无统一存档。" }
         copyPair(current, output, info)
-        TorrentFiles.save(output.resolve("sha256"), info.hash)
+        LocalFiles.save(output.resolve("sha256"), info.hash)
         return output
     }
 
     // A paired swap renames the parent, so both junctions always refer to the same generation.
-    private fun replace(source: Path, info: Manifest) {
-        val root = TorrentFiles.directories(current.parent)
+    private fun replace(source: Path, info: Manifest, expected: Manifest?) {
+        // The user compared these contents. Do not overwrite a different generation.
+        val previous = manifest(current)
+        check(previous?.hash == expected?.hash) { "当前存档已变化，请重新核对两份进度。" }
+        if (previous != null) backup(current, previous)
+        val root = LocalFiles.directories(current.parent)
         val stage = Files.createTempDirectory(root, ".switch-")
         val next = stage.resolve("next")
         val old = stage.resolve("previous")
         copyPair(source, next, info)
+        check(manifest(current)?.hash == expected?.hash) { "存档在准备替换时发生变化，已保留当前进度。" }
         if (!missing(current)) {
-            val previous = manifest(current)
             require(Files.newDirectoryStream(current).use { entries -> entries.all { it.fileName.toString() in pair } })
-            if (previous != null) backup(current, previous)
             Files.move(current, old)
         }
         try { Files.move(next, current) }
@@ -162,58 +183,56 @@ internal class ProgressStore(private val data: Path, val id: String = "main",
     fun importPair(source: Path, restore: Boolean, confirm: (String) -> Boolean) {
         val info = checkNotNull(manifest(source)) { "请选择包含 saves 和 storage 的目录。" }
         if (restore || !missing(source.resolve("sha256")))
-            require(TorrentFiles.read(source.resolve("sha256")) == info.hash) { "备份校验失败，保留当前进度。" }
-        val existing = manifest(current)
-        if (!restore && existing == null) readCurrent()
+            require(LocalFiles.read(source.resolve("sha256")) == info.hash) { "备份校验失败，保留当前进度。" }
+        val existing = if (restore) manifest(current) else readCurrent()
         if (!confirm("选中进度：$source\n${info.summary}\n当前进度：$current\n${existing?.summary ?: "尚无存档"}\n将先备份，再整对替换，不合并文件。继续吗？")) return
-        existing?.let { backup(current, it) }
         val verified = backup(source, info)
-        replace(verified, info)
-        TorrentFiles.save(initialized, TITLE_ID)
+        replace(verified, info, existing)
+        LocalFiles.save(initialized, TITLE_ID)
     }
 
     fun bind(plan: RuntimePlan, confirm: (String) -> Boolean) {
-        val base = plan.profile
-        val profile = if (plan.engine.build.adapter == DarnerAdapter && id != "main")
-            base.resolve("profiles/$id") else base
-        TorrentFiles.directories(profile, false)
-        for (path in setOf(base.parent, base, profile)) require(missing(path.resolve("import-pending"))) {
-            "Darner 有待处理的原生导入，已暂停启动。请先备份并单独处理 $path 下的 import-pending。"
+        val profile = plan.profile
+        LocalFiles.directories(profile, false)
+        for (path in listOf(profile.parent, profile)) require(missing(path.resolve("import-pending"))) {
+            "检测到未完成的存档导入，请先备份并处理 $path 下的 import-pending。"
         }
         val key = releaseHash(TorrentFiles.key(profile).toByteArray())
         val record = registry.resolve("$key.txt")
-        val prior = if (!missing(record)) TorrentFiles.read(record) else null
+        val prior = if (!missing(record)) LocalFiles.read(record) else null
         var existing = readCurrent()
+        check(id == "main" || existing != null) { "当前档案 $id 没有可用进度，请先导入或恢复存档。" }
         if (prior != null) {
             val bound = Path.of(prior)
-            require(bound.parent == current.parent && bound.normalize() == bound)
+            require(bound.parent == current.parent && bound.normalize() == bound) {
+                "存档库位置已变化，未改动旧联接。请在新副本中导入或恢复完整备份。原位置：$bound，当前位置：$current"
+            }
             for (name in pair) {
                 val link = profile.resolve(name)
-                val target = TorrentFiles.directories(bound.resolve(name), false)
+                val target = LocalFiles.directories(bound.resolve(name), false)
                 check(isLink(link) && Files.isSameFile(link, target)) { "存档联接丢失或被替换，已停止启动：$link" }
             }
             if (bound == current) {
                 backup(current, checkNotNull(existing))
                 return
             }
-            require(plan.engine.build.adapter == LarpAdapter)
             ProgressStore(data, bound.fileName.toString()).backupNow()
         }
         val local = if (prior == null) manifest(profile) else null
-        if (existing != null) backup(current, existing)
+        if (existing != null && existing.count > 0 && local != null) backup(current, existing)
         if (local != null) {
             val snapshot = backup(profile, local)
-            if (existing == null || existing.count == 0) replace(snapshot, local)
+            if (existing == null || existing.count == 0) replace(snapshot, local, existing)
             else if (local.count > 0 && local.hash != existing.hash) {
                 check(confirm("两份进度均已备份。\n统一库：$current\n${existing.summary}\n本地：$profile\n${local.summary}\n继续使用统一库？如需本地进度，请取消后在数据管理中导入上面的本地目录。")) {
                     "未接入存档，保留了两份进度。"
                 }
             }
         }
-        if (manifest(current) == null) for (name in pair) TorrentFiles.directories(current.resolve(name))
+        if (manifest(current) == null) for (name in pair) LocalFiles.directories(current.resolve(name))
         existing = checkNotNull(manifest(current))
         backup(current, existing)
-        TorrentFiles.save(initialized, TITLE_ID)
+        LocalFiles.save(initialized, TITLE_ID)
 
         val stage = Files.createTempDirectory(profile, ".binding-")
         val moved = mutableListOf<String>()
@@ -230,7 +249,7 @@ internal class ProgressStore(private val data: Path, val id: String = "main",
                 installed.add(name)
                 check(isLink(link) && Files.isSameFile(link, current.resolve(name)))
             }
-            TorrentFiles.save(record, current.toString())
+            LocalFiles.save(record, current.toString())
         } catch (failure: Exception) {
             for (name in installed.asReversed()) Files.move(profile.resolve(name), stage.resolve(name))
             for (name in moved.asReversed()) Files.move(stage.resolve("old-$name"), profile.resolve(name))

@@ -25,7 +25,13 @@ class ParallelReleaseTest {
     @TempDir lateinit var root: Path
     private val payload = Random(11).nextBytes(MIN_PARALLEL_RELEASE_BYTES.toInt() + 71).apply { "MZ".toByteArray().copyInto(this) }
     private val version = LauncherVersion(9, 8, 7)
-    private val engineArchive = payload
+    private val engineArchive = zip(LarpAdapter.required.associate { path ->
+        "Larp/$path" to when (path) {
+            "BUILD.txt" -> "LarpCity v1.3.1 - Windows NVIDIA (FULL)".toByteArray()
+            "bin/larp.exe" -> payload
+            else -> byteArrayOf(1)
+        }
+    })
 
     private fun zip(entries: Map<String, ByteArray>): ByteArray = ByteArrayOutputStream().also { bytes ->
         ZipOutputStream(bytes).use { out ->
@@ -35,7 +41,7 @@ class ParallelReleaseTest {
     }.toByteArray()
 
     private fun engineJob(server: Server, priority: DownloadPriority = DownloadPriority.GITHUB, dest: String = "dest"): ManagedTransfer {
-        val release = Release("fixture", false, "darner.exe", EngineBuild(DarnerAdapter, "windows"))
+        val release = Release("v1.3.1", false, LarpAdapter.asset("v1.3.1", "NVIDIA"), EngineBuild(LarpAdapter, "NVIDIA"))
         return ReleaseTransfer(release, root.resolve(dest), root.resolve("state"), priority = priority, open = server::open)
     }
 
@@ -116,7 +122,7 @@ class ParallelReleaseTest {
     @Test fun launcherUsesEightRangesOnItsPreferredMirror() {
         val image = zip(buildMap {
             for (file in listOf(LAUNCHER_EXE, "app/VIctoryLauncher.cfg", "runtime/lib/modules", "runtime/bin/server/jvm.dll",
-                "tools/gpu-probe.exe", "tools/launch-game.exe", "tools/private-qbit.dll", "tools/qbittorrent.exe")) {
+                "tools/gpu-probe.exe", "tools/larp-profile.exe", "tools/launch-game.exe", "tools/private-qbit.dll", "tools/qbittorrent.exe")) {
                 put("VIctoryLauncher/$file", if (file == LAUNCHER_EXE) payload else byteArrayOf(1))
             }
             put("VIctoryLauncher/app/launcher.jar", zip(mapOf(LAUNCHER_VERSION_RESOURCE to "$version\n".toByteArray())))

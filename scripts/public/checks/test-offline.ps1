@@ -22,11 +22,12 @@ try {
     $pkg = [IO.Compression.ZipFile]::OpenRead($zip)
     try {
         $tools = @($pkg.Entries.FullName | Where-Object { $_.StartsWith('VIctoryLauncher/tools/') } | ForEach-Object { $_.Substring('VIctoryLauncher/tools/'.Length) })
-        $required = @($ee.Keys)+@($crt.Keys)+@('gpu-probe.exe','launch-game.exe','private-qbit.dll')
+        $required = @($ee.Keys)+@($crt.Keys)+@('gpu-probe.exe','larp-profile.exe','launch-game.exe','private-qbit.dll')
         if ((Compare-Object -CaseSensitive $required $tools) -or ($pkg.Entries.FullName -match '(Prepare-Downloader|\.pdb$|/\$PLUGINSDIR/|/launcher\.properties$)')) { throw 'Wrong public ZIP (thin, stale or unexpected tools)' }
     } finally { $pkg.Dispose() }
     [IO.Compression.ZipFile]::ExtractToDirectory($zip,$work)
     $image = [IO.Path]::GetFullPath("$work/VIctoryLauncher")
+    & "$PSScriptRoot/../support/Launcher-Manifest.ps1" -Executable "$image/VIctoryLauncher.exe" -CheckOnly
     Assert-PinnedFiles "$image/tools" $ee; Assert-PinnedFiles "$image/tools" $crt
     $env:LOCALAPPDATA = [IO.Path]::GetFullPath("$work/test-local")
     & $java '-Djava.awt.headless=true' '-Dfile.encoding=UTF-8' -cp "$image/app/*" "$PSScriptRoot/CheckLocalImport.java" $image $version

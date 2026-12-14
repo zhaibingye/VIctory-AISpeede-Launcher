@@ -31,7 +31,7 @@ test { useJUnitPlatform() }
 
 // Include only the reviewed player guides. The repository and both readers
 // use the same Markdown, including relative links between chapters.
-def guideFiles = ['docs/getting-started.md', 'docs/controls/README.md', 'docs/controls/darner.md',
+def guideFiles = ['docs/getting-started.md', 'docs/controls/README.md', 'docs/controls/vodka.md',
                   'docs/controls/larpcity.md', 'docs/controls/gamepad.md', 'docs/controls/flight.md']
 tasks.named('processResources') {
     from(projectDir) { include guideFiles }
@@ -61,7 +61,7 @@ tasks.register('verifyPackageInput') {
     doLast {
         def dir = layout.buildDirectory.dir('package-input').get().asFile
         def criticalEntries = [
-            'launcher.jar': ['launcher/MainKt.class', 'launcher-version.txt', 'apply-update.ps1', 'tracker.txt', 'ee-ci-runtime.sha256',
+            'launcher.jar': ['launcher/MainKt.class', 'launcher-version.txt', 'vodka-runtimes.txt', 'apply-update.ps1', 'tracker.txt', 'ee-ci-runtime.sha256',
                              'donate/wx.png', 'donate/zfb.jpg', 'icons/launcher.svg', 'community/qq-group.png', 'icons/mark-github-24.svg', 'icons/octicons-LICENSE.txt'] + guideFiles,
             'ui-desktop-1.9.1.jar': ['androidx/compose/ui/window/Window_desktopKt.class'],
             'material3-desktop-1.9.0.jar': ['androidx/compose/material3/MaterialThemeKt.class'],
