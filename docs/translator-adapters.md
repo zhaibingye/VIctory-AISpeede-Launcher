@@ -40,8 +40,9 @@ EngineComponents.kt 按版本目录和转译器类型安装内置组件。VODKA 
 ## 存档与交接
 
 1. `LauncherState.kt` 通过 `LaunchCoordinator` 跟踪每次启动。由 `LaunchFilePlan` 记录已选择的文件和在途任务，`LaunchRequest` 汇总需要玩家确认的下载。缺失组件下载结束后复查，暂停、取消、失败或切换选项取消自动打开。
-2. `PrivateTransferGate` 等待传输暂停并确认专用下载器退出。`EngineHandoff` 在游戏锁内准备缓存和存档。VODKA 校验游戏目录内 `MicrosoftGame.config` 的 TitleId。`ProgressStore.kt` 在 NTFS 下备份并建立 `data/7952987A/saves` 与 `storage` 两个联接。旧联接必须与登记路径一致，切换失败恢复原目标。
+2. `PrivateTransferGate` 等待传输暂停并确认专用下载器退出。`EngineHandoff` 在游戏锁内准备缓存和存档。VODKA 校验游戏目录内 `MicrosoftGame.config` 的 TitleId。`SaveLinks.kt` 核对 `data/7952987A/saves` 与 `storage` 的直接目标，按需修复缺失联接和登记记录。接入完成后检查当前档案的内容变化。
 3. `native/launch-game.cpp` 取得 `game.lock`，挂起创建进程并纳入 Windows 作业后恢复。仅确认作业内选定程序的稳定可见窗口。VODKA 使用官方前端标题，LarpCity 使用游戏窗口。守护程序报告 READY 后继续等待所有进程退出。
+4. 作业清空后守护程序继续持锁，调用随包的 `VIctoryLauncher.exe --backup-after-exit`，传入本次档案和转译器信息。该入口在初始化界面前验证守护进程，复核文件稳定性并使用 `SaveHistory.kt` 创建备份。守护程序等待检查结束才释放锁。更新时必须同时替换启动器 JAR 和守护程序。
 
 ## 验收边界
 

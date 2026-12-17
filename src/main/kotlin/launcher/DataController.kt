@@ -6,12 +6,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
 internal class DataController(private val lib: Library, tasks: BackgroundTasks, private val log: (String) -> Unit) {
-    private data class Overview(val backup: String, val caches: List<CacheInfo>, val profiles: List<String>)
+    private data class Overview(val history: List<SaveSnapshot>, val caches: List<CacheInfo>, val profiles: List<String>)
     var profileId by mutableStateOf(lib.get("profile").ifBlank { "main" })
         private set
-    val store get() = ProgressStore(dataDir, profileId)
-    var lastBackup by mutableStateOf("暂无备份")
+    val store get() = ProgressStore(dataDir, profileId).also { it.warn = log }
+    var history by mutableStateOf(emptyList<SaveSnapshot>())
         private set
+    val lastBackup get() = history.firstOrNull()?.time ?: "暂无备份"
     val cache = EngineCache(dataDir, engineRoot)
     var profiles by mutableStateOf(listOf(profileId))
         private set
@@ -23,21 +24,20 @@ internal class DataController(private val lib: Library, tasks: BackgroundTasks, 
         require(id in profiles)
         lib.set("profile", id)
         profileId = id
+        history = emptyList()
         refresh()
     }
 
     fun refresh() {
         val selected = store
         reads.submit({
-            val last = selected.lastBackup()?.fileName?.toString()?.take(15)?.let {
-                it.replace(Regex("""(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)"""), "$1-$2-$3 $4:$5:$6")
-            } ?: "暂无备份"
+            val snapshots = selected.history.list(log)
             val rows = adapters.flatMap { localEngines(it, log = log) }.mapNotNull { engine ->
                 runCatching { cache.inspect(engine) }.onFailure { log("无法核对缓存 ${engine.label}：${it.message}") }.getOrNull()
             }
-            Overview(last, rows, selected.profiles())
+            Overview(snapshots, rows, selected.profiles())
         }) { result ->
-            result.onSuccess { (last, rows, ids) -> lastBackup = last; caches = rows; profiles = ids }
+            result.onSuccess { (items, rows, ids) -> history = items; caches = rows; profiles = ids }
                 .onFailure { log("读取数据失败：${it.message}") }
         }
     }

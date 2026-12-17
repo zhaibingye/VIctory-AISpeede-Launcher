@@ -62,6 +62,23 @@ internal class HostDialogs {
         "查看按键教程", "跳过", false
     )
 
+    fun nameBackup(title: String, initial: String, accept: String): String? {
+        var result: String? = null
+        modal(title, 306) { close ->
+            BackupNamePrompt(title, initial, accept) { name -> result = name; close() }
+        }
+        return result
+    }
+
+    fun compareProgress(pair: SaveComparison): Boolean {
+        var result = false
+        val title = if (pair.restore) "恢复存档" else "导入存档"
+        modal(title, if (pair.preserve == null) 458 else 526) { close ->
+            CompareProgressPrompt(title, pair) { ok -> result = ok; close() }
+        }
+        return result
+    }
+
     fun selectGpu(cards: List<HeapGpu>): HeapGpu? {
         var result: HeapGpu? = null
         val title = "选择用于计算 Shader Heap 的显卡"

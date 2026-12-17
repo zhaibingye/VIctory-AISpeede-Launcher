@@ -27,7 +27,8 @@ internal object QbitRuntime {
         "vcruntime140.dll" to "eb1ee979bf02324712346e5bdbfc59c785388bc50d18cc2688aae4b0734915a0",
         "vcruntime140_1.dll" to "a14b4a42a2c6df04d6d53a8340816023d953406f7f3d94996c7cab30c414ff63"
     )
-    private val helpers = setOf("private-qbit.dll", "gpu-probe.exe", "larp-profile.exe", "launch-game.exe")
+    private val helpers = setOf("private-qbit.dll", "gpu-probe.exe", "larp-profile.exe", "launch-game.exe",
+        "unpack.exe", "7z.dll")
     private val ci by lazy {
         val row = Regex("([0-9a-f]{64})  ([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*)")
         val pins = mutableMapOf<String, String>()

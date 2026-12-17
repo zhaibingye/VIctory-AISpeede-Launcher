@@ -26,6 +26,7 @@ private val destinations = mapOf(
     Section.HOME to Destination("启动", Mark.PLAY),
     Section.DOWNLOADS to Destination("下载", Mark.DOWN),
     Section.DATA to Destination("数据管理", Mark.FOLDER),
+    Section.TOOLS to Destination("工具", Mark.TOOLS),
     Section.ABOUT to Destination("关于", Mark.INFO),
     Section.DONATE to Destination("打赏", Mark.HEART)
 )
@@ -34,6 +35,7 @@ private val destinations = mapOf(
     val subpage = when (app.page) {
         Section.HOME -> app.launchTab
         Section.DOWNLOADS -> app.downloadTab
+        Section.DATA -> app.dataTab
         else -> null
     }
     val pos = key(app.page, subpage) { rememberScrollState() }
@@ -46,6 +48,7 @@ private val destinations = mapOf(
                 when (app.page) {
                     Section.HOME -> PageTabs(LaunchTab.entries.map { it.title }, app.launchTab.ordinal) { app.launchTab = LaunchTab.entries[it] }
                     Section.DOWNLOADS -> PageTabs(DownloadTab.entries.map { it.title }, app.downloadTab.ordinal) { app.downloadTab = DownloadTab.entries[it] }
+                    Section.DATA -> PageTabs(DataTab.entries.map { it.title }, app.dataTab.ordinal) { app.dataTab = DataTab.entries[it] }
                     else -> Unit
                 }
                 if (app.page == Section.HOME && app.launchTab != LaunchTab.START) {
@@ -57,6 +60,7 @@ private val destinations = mapOf(
                                 Section.HOME -> StartPage(app)
                                 Section.DOWNLOADS -> DownloadPage(app)
                                 Section.DATA -> DataPage(app)
+                                Section.TOOLS -> ToolsPage(app)
                                 Section.ABOUT -> AboutPage(app)
                                 Section.DONATE -> DonatePage()
                             }
@@ -74,6 +78,8 @@ private val destinations = mapOf(
                     Text(preparing ?: app.status,Modifier.weight(1f),color=Muted,fontSize=13.sp,lineHeight=18.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
                     if (preparing != null) TextButton(onClick=app::cancelAutomaticLaunch) { Text("取消自动启动") }
                     TaskCenterLink(app, app::showDownloadCenter)
+                    if (app.page != Section.TOOLS && (app.unpack.busy || app.unpack.resumable))
+                        TextButton(onClick={ app.page=Section.TOOLS }) { Text(if (app.unpack.busy) "解压进度" else "继续解压") }
                     TextButton(onClick={ app.showLogs=true }) { Symbol(Mark.LOG,Modifier.size(16.dp)); Spacer(Modifier.width(5.dp));Text("任务记录") }
                 }
             }

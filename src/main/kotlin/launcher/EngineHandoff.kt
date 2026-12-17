@@ -38,7 +38,7 @@ internal object EngineHandoff {
 
     private fun runEngine(plan: RuntimePlan, play: Play, log: (String) -> Unit, timeout: (String) -> Unit) {
         val builder = ProcessBuilder(toolsDir.resolve("launch-game.exe").toString(), plan.engine.exe.toString(),
-            plan.entry, dataDir.resolve("game.lock").toString()).redirectErrorStream(true)
+            plan.entry, dataDir.resolve("game.lock").toString(), play.store.id, plan.engine.saveOrigin).redirectErrorStream(true)
         val temp = LocalFiles.directories(dataDir.resolve("Temp"))
         builder.environment().putAll(mapOf("TMP" to temp.toString(), "TEMP" to temp.toString()))
         plan.configure(builder.environment())

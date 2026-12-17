@@ -12,7 +12,8 @@ import java.nio.file.Path
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
-internal enum class Section { HOME, DOWNLOADS, DATA, ABOUT, DONATE }
+internal enum class Section { HOME, DOWNLOADS, DATA, TOOLS, ABOUT, DONATE }
+internal enum class DataTab(val title: String) { SAVES("存档管理"), HISTORY("历史存档"), CACHE("版本缓存") }
 internal enum class LaunchTab(val title: String) { START("启动"), GUIDE("新手指南"), KEYS("按键教程") }
 internal enum class DownloadTab(val title: String) { LIST("下载列表"), PROGRESS("下载进度"), SETTINGS("下载设置") }
 
@@ -42,6 +43,7 @@ internal class LauncherState(val lib: Library, val dialogs: HostDialogs, val onE
     val preparingMessage get() = preparation?.message
     val canLaunch get() = interactive && busy == null && preparingMessage == null && !downloads.hasExternalWorking
     val downloads = DownloadCenter(::log, ::transferChanged)
+    val unpack = UnpackController(this)
     val seeds = SeedCenter(toolsDir, stateDir, ::log)
     private val gate = PrivateTransferGate(downloads, seeds::quiesce, ::restoreSeeding) { done ->
         background({ PrivateQbit.ensureStopped(toolsDir, stateDir) }) { done(it.exceptionOrNull()) }
@@ -50,6 +52,7 @@ internal class LauncherState(val lib: Library, val dialogs: HostDialogs, val onE
     var launchTab by mutableStateOf(LaunchTab.START)
     val guides by lazy { GuideReader(adapter) }
     var downloadTab by mutableStateOf(DownloadTab.LIST)
+    var dataTab by mutableStateOf(DataTab.SAVES)
     var downloadMiB by mutableStateOf(lib.get("downloadMiB").toIntOrNull()?.takeIf { it in 0..2047 } ?: 0)
         private set
     private val catalogue = EngineController(lib.adapter, this, ::log, launchFlow::wake)
@@ -100,6 +103,7 @@ internal class LauncherState(val lib: Library, val dialogs: HostDialogs, val onE
     val profileId get() = data.profileId
     val store get() = data.store
     val lastBackup get() = data.lastBackup
+    val history get() = data.history
     val profiles get() = data.profiles
     val caches get() = data.caches
     private val runtimes = RuntimeController(this)
@@ -130,8 +134,15 @@ internal class LauncherState(val lib: Library, val dialogs: HostDialogs, val onE
     fun start() = command {
         if (!started) {
             started = true
+            unpack.restore()
             gate.startup(::downloaderSweepFailed)
             catalogue.discover(); refreshEngines(); refreshData()
+            if (Files.isRegularFile(exitBackupError, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                val message = LocalFiles.read(exitBackupError)
+                log(message)
+                dialogs.message(message, "上次退出时的存档提示")
+                Files.deleteIfExists(exitBackupError)
+            }
         }
     }
     private val sweepNotice = "正在核查独立 qBittorrent。核查结束后请重试。"
@@ -210,6 +221,12 @@ internal class LauncherState(val lib: Library, val dialogs: HostDialogs, val onE
         return answer
     }
 
+    private fun compareOnUi(pair: SaveComparison): Boolean {
+        var accepted = false
+        EventQueue.invokeAndWait { if (!exiting) accepted = dialogs.compareProgress(pair) }
+        return accepted
+    }
+
     private fun shaderHeap(p: Play) = ShaderHeap(NvidiaProfile,
         select = { choices ->
             var selected: HeapGpu? = null
@@ -264,6 +281,7 @@ internal class LauncherState(val lib: Library, val dialogs: HostDialogs, val onE
     private fun finishSealed() {
         check(gate.sealed && !downloads.hasWorking && !seeds.working)
         finishing = true; handoffStatus("正在结束版本检查……")
+        unpack.dispose()
         seeds.dispose(); downloads.dispose()
         // No irreversible job/monitor/sweep is using this pool now. Bound network/probe timeouts permit drain.
         workers.shutdownNow()
@@ -332,10 +350,10 @@ internal class LauncherState(val lib: Library, val dialogs: HostDialogs, val onE
         if (!interactive) return@command
         if (engine) {
             val original = resolveImport(adapter, path)
-            val source = original.folder.resolve("data/$TITLE_ID")
+            val source = original.profile
             val managed = original.managedBy(engineRoot)
             val choice = if (managed) DialogChoice.ACCEPT else {
-                val hasProgress = Files.isDirectory(source.resolve("saves"))
+                val hasProgress = hasIndependentProgress(source)
                 val message = buildString {
                     append("将转译器程序复制到 $engineRoot。原包保持不动，游戏和缓存不会复制。请只导入可信的官方包。")
                     if (hasProgress) append("\n\n发现存档 $source。可先对比进度，再决定是否导入。")
@@ -347,7 +365,7 @@ internal class LauncherState(val lib: Library, val dialogs: HostDialogs, val onE
             transfers.engineSelection++
             manage("正在导入转译器", {
                 val copy = importEngine(original)
-                if (choice == DialogChoice.ALTERNATIVE) store.importPair(source, false, ::confirmOnUi)
+                if (choice == DialogChoice.ALTERNATIVE) store.importPair(source, false, ::compareOnUi)
                 copy
             }) { selectInstalledEngine(it.exe) }
             return@command
@@ -360,6 +378,16 @@ internal class LauncherState(val lib: Library, val dialogs: HostDialogs, val onE
         lib.set("game", exe.toString()); refreshPaths()
         transfers.gameSelection++
         status = if (lib.ready) "文件已就绪。" else "已保存选择。缺失文件可在启动时补齐。"
+    }
+    fun useUnpackedGame() = command {
+        val exe = unpack.game ?: error("未找到游戏主程序，请重新选择目录。")
+        cancelPreparation()
+        lib.set("game", exe.toString())
+        refreshPaths()
+        transfers.gameSelection++
+        status = "已将解压结果设为游戏目录。"
+        page = Section.HOME
+        launchTab = LaunchTab.START
     }
     fun changeDirectory() = command {
         cancelPreparation()
@@ -407,6 +435,7 @@ internal class LauncherState(val lib: Library, val dialogs: HostDialogs, val onE
     }
 
     fun applyLauncherUpdate() = command {
+        check(!unpack.active) { "请先完成解压，或到「工具」停止任务后再更新启动器。" }
         val ready = launcherUpdate as? LauncherUpdateStatus.Ready ?: return@command
         if (preparation != null || exiting) return@command
         if (dialogs.confirm("立即更新至 v${ready.version}？\n\n将暂停传输、退出启动器并在当前目录替换程序文件，完成后自动重启。配置、游戏和转译器不变。\n$installDir\n取消后本次会话仍可在下载列表更新，退出时清理暂存。", "确认覆盖更新") &&
@@ -816,17 +845,42 @@ internal class LauncherState(val lib: Library, val dialogs: HostDialogs, val onE
         cancelPreparation()
         data.changeProfile(id)
     }
-    fun backup() = command { manage("正在备份", { store.backupNow() }) { status = "已备份到 $it" } }
-    fun exportProgress() = command {
+    fun backup() = command {
+        val name = dialogs.nameBackup("立即备份", "", "创建备份") ?: return@command
+        manage("正在备份", { store.backupNow(name) }) { status = "已备份到 $it" }
+    }
+    fun repairSaves() = command {
+        val selected = store
+        manage("正在检查并修复存档联接", { selected.repairInstalled(engineRoot, ::confirmOnUi) }) { result ->
+            status = result.summary
+            log(result.details)
+            dialogs.message(result.details, "存档联接 · ${selected.id}")
+        }
+    }
+    fun exportProgress(item: SaveSnapshot? = null) = command {
         val folder = dialogs.select(installDir.parent ?: installDir, "导出到启动器以外的位置", true) ?: return@command
         require(!folder.startsWith(installDir)) { "请将存档导出到启动器目录以外。" }
-        manage("正在导出", { store.export(folder) }) { status = "已导出到 $it" }
+        manage("正在导出", { store.export(folder, item) }) { status = "已导出到 $it" }
     }
-    fun importProgress(restore: Boolean) = command {
-        val folder = dialogs.select(if (restore) store.backups else installDir,
-            "选择同时包含 saves 和 storage 的目录", true) ?: return@command
-        if (restore) require(folder.parent == store.backups) { "请选择当前档案的备份批次。" }
-        manage("核对两份进度", { store.importPair(folder, restore, ::confirmOnUi) }) {}
+    fun importProgress(item: SaveSnapshot? = null) = command {
+        val folder = item?.path ?: dialogs.select(installDir, "选择同时包含 saves 和 storage 的目录", true) ?: return@command
+        val selected = store
+        manage("核对两份进度", {
+            if (item != null) selected.history.verify(item)
+            selected.importPair(folder, item != null, ::compareOnUi)
+        }) {}
+    }
+    fun renameBackup(item: SaveSnapshot, keep: Boolean = false) = command {
+        val title = if (keep) "转为手动备份" else "重命名备份"
+        val name = dialogs.nameBackup(title, item.name, "保存") ?: return@command
+        manage(title, { store.history.rename(item, name, keep) }) { status = "已更新备份。" }
+    }
+    fun openBackup(item: SaveSnapshot) = command {
+        manage("正在核对备份", { store.history.verify(item) }) { dialogs.openFolder(item.path) }
+    }
+    fun deleteBackup(item: SaveSnapshot) = command {
+        if (!dialogs.confirm("将永久删除这份备份，当前游戏进度不受影响。\n${item.title}\n${item.time} · ${item.kind.title}\n${item.detail}", "删除备份？")) return@command
+        manage("正在删除备份", { store.history.delete(item) }) { status = "已删除所选备份。" }
     }
     fun clearCache(info: CacheInfo) = command {
         if (!dialogs.confirm("仅清理 ${info.engine.build.adapter} · ${info.engine.label}\n${info.path}\n预计释放 ${info.size}。下次运行时将重新生成缓存。","清理缓存")) return@command

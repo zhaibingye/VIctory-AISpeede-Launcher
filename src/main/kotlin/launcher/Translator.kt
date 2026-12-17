@@ -126,7 +126,7 @@ internal object LarpAdapter : TranslatorAdapter("larp", "LarpCity", "git.larpcit
         LocalFiles.save(config, "\uFEFF${game.parent}\r\n")
         val configured = Path.of(LocalFiles.read(config).removePrefix("\uFEFF").trim()).resolve(GAME)
         require(Files.isSameFile(configured, game)) { "官方脚本的游戏路径 $configured 与 $game 不一致。" }
-        return RuntimePlan(engine, entry.value, emptyMap(), root.resolve("data/$TITLE_ID"),
+        return RuntimePlan(engine, entry.value, emptyMap(), engine.profile,
             engine.cache, root.resolve("logs"))
     }
 }

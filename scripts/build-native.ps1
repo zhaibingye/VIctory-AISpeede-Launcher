@@ -1,9 +1,14 @@
 # Compile only. Requires VS C++ x64 tools and Windows 10 SDK 19041+.
 [CmdletBinding()]
-param([switch]$TestProfile)
+param([switch]$TestProfile, [string]$SevenZipHome)
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
+if (!$SevenZipHome) { $SevenZipHome = "$root/.build-tools/7zip" }
+if (!(Test-Path -LiteralPath "$SevenZipHome/src/CPP/7zip/Archive/IArchive.h") -or
+    (Get-FileHash -LiteralPath "$SevenZipHome/7z.dll").Hash -ne '500DB9EB17F3C21B729BA41DD02ECFE1823DA05028C7E4BA129084CC74CC364E') {
+    throw 'Prepare the official x64 7-Zip 26.06 headers and DLL as described in scripts/public/BUILD.md.'
+}
 $out = Join-Path $root 'build/native'
 $null = New-Item -Force -ItemType Directory -Path $out
 $vcvars = $null
@@ -22,6 +27,7 @@ try {
     $flags = '/nologo /std:c++17 /EHsc /W4 /O2 /MT /utf-8'
     $commands = @()
     if ($vcvars) { $commands += ('call "{0}" >nul' -f $vcvars) }
+    $commands += ('cl.exe {0} /I"{1}\src" /Fe:unpack.exe ..\..\native\unpack.cpp /link /MACHINE:X64 /INCREMENTAL:NO /Brepro' -f $flags,$SevenZipHome)
     foreach ($target in @('gpu-probe', 'larp-profile', 'launch-game')) {
         $commands += "cl.exe $flags /Fe:$target.exe ..\..\native\$target.cpp /link /MACHINE:X64 /INCREMENTAL:NO /Brepro"
     }
@@ -39,6 +45,7 @@ try {
     $commands += ('cl.exe {0} /LD /I"{1}\include" /I"{1}\include\win32" /Fe:private-qbit.dll ..\..\native\private-qbit.cpp /link /MACHINE:X64 /INCREMENTAL:NO /Brepro' -f $flags,$jdk)
     & $env:ComSpec /d /c ($commands -join ' && ')
     if ($LASTEXITCODE -ne 0) { throw "Native helper compilation failed ($LASTEXITCODE)." }
+    Copy-Item -LiteralPath "$SevenZipHome/7z.dll" -Destination "$out/7z.dll" -Force
 } finally {
     Pop-Location
 }

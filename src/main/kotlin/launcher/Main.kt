@@ -33,8 +33,11 @@ internal fun configureLauncherRendering(properties: Properties = System.getPrope
     properties.putIfAbsent("skiko.renderApi", "SOFTWARE_FAST")
 }
 
-fun main() {
+fun main(args: Array<String>) {
     Locale.setDefault(Locale.SIMPLIFIED_CHINESE)
+    if (args.firstOrNull() == "--backup-after-exit") {
+        kotlin.system.exitProcess(exitBackup(args))
+    }
     val library = try {
         require(System.getProperty("os.name").startsWith("Windows")) { "此启动器仅支持 Windows x64。" }
         configureLauncherRendering()
@@ -58,7 +61,7 @@ fun main() {
             width = initial.width.dp, height = initial.height.dp)
         Window(onCloseRequest=app::requestClose, state=windowState, icon=launcherIcon(), title="VIctory AISpeede  ·  启动器", onPreviewKeyEvent={ e ->
             if (e.type == KeyEventType.KeyDown && e.isAltPressed && !e.isCtrlPressed) {
-                val index=listOf(Key.One,Key.Two,Key.Three,Key.Four,Key.Five).indexOf(e.key)
+                val index=listOf(Key.One,Key.Two,Key.Three,Key.Four,Key.Five,Key.Six).indexOf(e.key)
                 if (index >= 0) { app.page=Section.entries[index]; true } else false
             } else false
         }) {

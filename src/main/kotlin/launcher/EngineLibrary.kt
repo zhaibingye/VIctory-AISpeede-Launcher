@@ -41,6 +41,9 @@ internal data class LocalEngine(val exe: Path, val build: EngineBuild, val folde
         folder == container?.resolve(build.adapter.layout.folder)
     fun matches(release: Release) = build == release.build && container == engineDirectory(engineRoot, release)
     val cache get() = folder.resolve("cache")
+    val profile get() = folder.resolve("data/$TITLE_ID")
+    val saveOrigin get() = listOfNotNull(build.title, tag ?: match?.takeIf { it.groupValues[1] == "version" }?.groupValues?.get(2))
+        .joinToString(" ")
 
     fun cacheVersion(): LauncherVersion? {
         val downloaded = match?.takeIf { it.groupValues[1] == "version" }?.groupValues?.get(2)

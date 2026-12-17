@@ -5,7 +5,7 @@ function Get-LauncherModules {
 }
 
 function Get-LauncherHelpers {
-    return @('gpu-probe.exe','larp-profile.exe','launch-game.exe','private-qbit.dll')
+    return @('gpu-probe.exe','larp-profile.exe','launch-game.exe','private-qbit.dll','unpack.exe','7z.dll')
 }
 
 # Fixed destination names let the v2.3 updater replace the files in app/ by name.

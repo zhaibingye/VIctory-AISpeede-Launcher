@@ -143,8 +143,29 @@ int monitor(HANDLE job, const std::filesystem::path& exe, bool vodka) {
     return reported ? 0 : failure("Official entry exited before its window was ready.");
 }
 
+// Launch the same packaged runtime without its UI. The guard waits with the
+// original exclusive lease, including when the foreground launcher has exited.
+bool backupAfterExit(const std::filesystem::path& home, const wchar_t* profile, const wchar_t* origin) {
+    const auto worker = home / L"VIctoryLauncher.exe";
+    std::wstring command;
+    appendArg(command, worker.native());
+    appendArg(command, L"--backup-after-exit");
+    appendArg(command, std::to_wstring(GetCurrentProcessId()));
+    appendArg(command, profile);
+    appendArg(command, origin);
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(worker.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
+                        nullptr, home.c_str(), &startup, &pi)) return false;
+    Handle process(pi.hProcess), thread(pi.hThread);
+    DWORD code = 1;
+    return WaitForSingleObject(process.value, INFINITE) == WAIT_OBJECT_0 &&
+           GetExitCodeProcess(process.value, &code) && code == 0;
+}
+
 int run(int argc, wchar_t* argv[]) {
-    if (argc != 4) return failure("Expected executable, entry and lock.");
+    if (argc != 6) return failure("Expected executable, entry, lock, profile and engine label.");
     std::filesystem::path exe(argv[1]), lock(argv[3]);
     exe.make_preferred();
     const std::wstring_view entry(argv[2]);
@@ -153,6 +174,12 @@ int run(int argc, wchar_t* argv[]) {
         _wcsicmp(exe.filename().c_str(), vodka ? L"vodka-launcher.exe" : L"larp.exe") ||
         (!vodka && (entry != L"series-s.cmd" && entry != L"series-x.cmd")))
         return failure("Unrecognized official entry.");
+    wchar_t self[32768];
+    const DWORD selfLength = GetModuleFileNameW(nullptr, self, 32768);
+    if (!selfLength || selfLength >= 32768) return failure("Cannot locate launcher.");
+    const auto home = std::filesystem::path(self).parent_path().parent_path();
+    if (_wcsicmp((home / L"LauncherData" / L"game.lock").c_str(), lock.c_str()))
+        return failure("Lock does not belong to this launcher.");
     const auto cwd = vodka ? exe.parent_path() : exe.parent_path().parent_path();
     if (vodka && !std::filesystem::is_regular_file(cwd / L"vodka.exe"))
         return failure("Missing VODKA runtime.");
@@ -191,7 +218,19 @@ int run(int argc, wchar_t* argv[]) {
         TerminateProcess(child.value, 1); // suspended, before any translator code ran
         return winError("Cannot supervise game", code);
     }
-    return monitor(job.value, exe, vodka);
+    const int status = monitor(job.value, exe, vodka);
+    if (!backupAfterExit(home, argv[4], argv[5])) {
+        const auto log = lock.parent_path() / L"exit-backup-error.txt";
+        Handle file(CreateFileW(log.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+                                FILE_ATTRIBUTE_NORMAL, nullptr));
+        if (file.value != INVALID_HANDLE_VALUE) {
+            constexpr char text[] = "退出备份进程未能完成，请检查运行环境、磁盘空间和存档。";
+            DWORD written = 0;
+            WriteFile(file.value, text, sizeof(text) - 1, &written, nullptr);
+        }
+        return failure("Exit backup failed.");
+    }
+    return status;
 }
 } // namespace
 

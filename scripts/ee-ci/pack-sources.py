@@ -74,6 +74,8 @@ def inventory():
         if name.startswith('third-party-notices/'):
             deps[name] = launcher[name]
     launcher['README.md'] = launcher['scripts/ee-ci/LAUNCHER-SOURCE.md']
+    archive = plain(ROOT / '.build-tools/7zip/7z2606-src.7z')
+    deps['7zip/7z2606-src.7z'] = (archive, 'e0364d39e8208557d939472c9a12d02ed1c12f45ca402e3b408bcaa63b36dd93', 1554409)
     for name in ('MSVC-NOTICE.txt', 'MSVC-V14-LICENSE.txt', 'msvc-redist.sha256'):
         deps['third-party-notices/' + name] = launcher['scripts/public/' + name]
     with (HERE / 'dependency-members.tsv').open(encoding='utf-8', newline='') as src:

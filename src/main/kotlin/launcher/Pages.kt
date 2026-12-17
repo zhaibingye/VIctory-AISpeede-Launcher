@@ -64,7 +64,7 @@ import java.nio.file.Path
         if (app.adapter == LarpAdapter) Body("XSS 固定使用 Series S。XSX 入口优先沿用菜单选择，游戏内按 F10 调整。")
         Actions {
             Action(if (app.adapter == VodkaAdapter) "打开 VODKA" else "启动游戏", app::launch, app.canLaunch, primary = true, symbol = Mark.PLAY)
-            Action("管理存档", { app.page = Section.DATA })
+            Action("管理存档", { app.dataTab = DataTab.SAVES; app.page = Section.DATA })
             Body("统一存档 · ${app.profileId}    最近备份 · ${app.lastBackup}")
         }
         Body(app.preparingMessage ?: app.busy ?: when {
@@ -103,7 +103,7 @@ import java.nio.file.Path
 @Composable private fun OptionMenu(opt:Option,selected:Choice,choices:List<Choice>,select:(Choice)->Unit) =
     ChoiceMenu(opt.label, selected, choices, select)
 
-@Composable private fun ChoiceMenu(label:String,selected:Choice,choices:List<Choice>,select:(Choice)->Unit) {
+@Composable internal fun ChoiceMenu(label:String,selected:Choice,choices:List<Choice>,select:(Choice)->Unit) {
     var expanded by remember { mutableStateOf(false) }
     Column(verticalArrangement=Arrangement.spacedBy(5.dp)) {
         Text(label,color=Muted,fontSize=14.sp,fontWeight=FontWeight.Medium)
@@ -307,22 +307,14 @@ import java.nio.file.Path
 }
 @Composable internal fun DataPage(app:LauncherState) {
     LaunchedEffect(app) { app.refreshData() }
-    Panel("统一存档", Mark.FOLDER, app.profileId) {
-        SelectionContainer { Body(app.store.current.toString(), color = Ink) }
-        Body("最近备份 · ${app.lastBackup}。只共享 saves 和 storage。删除启动器目录会同时删除进度和备份，请先导出。")
-        Actions {
-            Action("打开存档", app::openSaves, symbol = Mark.FOLDER)
-            Action("立即备份", app::backup)
-            Action("恢复备份", { app.importProgress(true) })
-            Action("导入存档", { app.importProgress(false) })
-            Action("导出存档", app::exportProgress, primary = true)
-        }
-        val ids = app.profiles.map { Choice(it, if (it == "main") "主档案 · main" else it) }
-        ChoiceMenu("当前档案", ids.firstOrNull { it.value == app.profileId } ?: Choice(app.profileId, app.profileId), ids) {
-            app.changeProfile(it.value)
-        }
-        Body("下次打开转译器时接入所选进度。独立旧存档请用上方的「导入存档」，请选择同时含 saves 和 storage 的目录。")
+    when (app.dataTab) {
+        DataTab.SAVES -> SavePanel(app)
+        DataTab.HISTORY -> SaveHistoryPage(app)
+        DataTab.CACHE -> CachePanel(app)
     }
+}
+
+@Composable private fun CachePanel(app: LauncherState) {
     Panel("版本缓存", Mark.CHIP) {
         Body("新版本首次启动时，会从同一转译器、同一显卡包的最近低版本复制着色器和管线缓存。清理后不会自动补回。")
         app.caches.forEach { info ->

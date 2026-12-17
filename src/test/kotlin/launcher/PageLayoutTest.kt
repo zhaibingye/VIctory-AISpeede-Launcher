@@ -62,9 +62,10 @@ class PageLayoutTest {
                 state.page = Section.DOWNLOADS
                 DownloadTab.entries.forEach { state.downloadTab = it; render(it.name) }
                 state.page = Section.DATA; render("DATA")
+                state.page = Section.TOOLS; render("TOOLS")
                 state.page = Section.ABOUT; render("ABOUT")
                 state.page = Section.DONATE; render("DONATE")
-                assertEquals(LaunchTab.entries.size + DownloadTab.entries.size + 3, pages.size)
+                assertEquals(LaunchTab.entries.size + DownloadTab.entries.size + 4, pages.size)
             }
         }
     }
@@ -221,7 +222,10 @@ class PageLayoutTest {
                 assertEquals("快捷键和排查", app.guides.current(app.launchTab).chapter.title)
                 click(718, 22) // launcher guide
                 assertEquals(LaunchTab.GUIDE, app.launchTab)
-                click(746, 512) // inline link inside a table
+                click(746, 468) // in-place extraction link inside the table
+                assertEquals("原地解压", app.guides.current(app.launchTab).chapter.title)
+                click(286, 210)
+                click(746, 556) // program-only installation, one row lower now
                 assertEquals("只补主程序", app.guides.current(app.launchTab).chapter.title)
                 click(286, 210)
                 click(945, 218) // link across the two tabs

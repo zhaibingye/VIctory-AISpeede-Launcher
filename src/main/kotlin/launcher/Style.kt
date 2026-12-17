@@ -93,7 +93,7 @@ private val studioTypography by lazy(::desktopTypography)
     }
 }
 @Composable internal fun IconTile(mark:Mark) { Box(Modifier.size(32.dp).background(Mist,RoundedCornerShape(9.dp)),contentAlignment=Alignment.Center) { Symbol(mark,Modifier.size(18.dp)) } }
-internal enum class Mark { PLAY, DOWN, BOX, INFO, FOLDER, CHIP, SLIDERS, LOG, LINK, HEART, CHAT, TV, SHIELD, CHEVRON, CHECK, BOOK, SEARCH, CLOSE }
+internal enum class Mark { PLAY, DOWN, BOX, INFO, FOLDER, TOOLS, CHIP, SLIDERS, LOG, LINK, HEART, CHAT, TV, SHIELD, CHEVRON, CHECK, BOOK, SEARCH, CLOSE }
 @Composable internal fun Symbol(mark:Mark,modifier:Modifier=Modifier.size(21.dp),tint:Color=Accent) {
     Canvas(modifier) {
         scale(size.width/24f,size.height/24f,Offset.Zero) {
@@ -103,6 +103,7 @@ internal enum class Mark { PLAY, DOWN, BOX, INFO, FOLDER, CHIP, SLIDERS, LOG, LI
             }
             fun rect(x:Int,y:Int,w:Int,h:Int,r:Int) = drawRoundRect(tint,Offset(x.toFloat(),y.toFloat()),Size(w.toFloat(),h.toFloat()),CornerRadius(r.toFloat()),style=Stroke(1.65f))
             when(mark) {
+                Mark.TOOLS -> { rect(2,7,20,13,2); path(8,7,8,4,16,4,16,7); path(2,12,22,12); rect(10,11,4,3,1) }
                 Mark.PLAY -> { rect(2,4,20,16,4); path(10,8,16,12,10,16,close=true) }
                 Mark.DOWN -> { path(12,3,12,15); path(7,10,12,15,17,10); path(3,15,3,20,21,20,21,15) }
                 Mark.BOX -> { path(2,7,12,2,22,7,22,17,12,22,2,17,close=true); path(2,7,12,12,22,7); path(12,12,12,22) }

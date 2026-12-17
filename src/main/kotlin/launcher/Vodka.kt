@@ -67,7 +67,7 @@ internal object VodkaAdapter : TranslatorAdapter("vodka", "VODKA", "git.gtahub.s
     override fun prepare(engine: LocalEngine, game: Path, entry: Choice, data: Path): RuntimePlan {
         checkGame(game)
         VodkaConfig.check(engine.folder)
-        return RuntimePlan(engine, id, emptyMap(), engine.folder.resolve("data/$TITLE_ID"),
+        return RuntimePlan(engine, id, emptyMap(), engine.profile,
             engine.cache, engine.folder.resolve("logs"))
     }
 

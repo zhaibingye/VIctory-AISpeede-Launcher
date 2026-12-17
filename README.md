@@ -6,14 +6,18 @@ VIctory Launcher 是一款 Windows x64 便携启动器，支持通过 [VODKA](ht
 
 ![启动页，选择本地版本并打开 VODKA 官方界面](docs/launcher-home.png)
 
-**v3.0.0 完整包**　内置 VODKA v0.7.7、LarpCity v1.3.1 三种显卡包和配套组件。安装转译器和组件无需联网。v2.3.0 用户可以原位更新，也可先退出程序再将新版同名目录覆盖到旧版，保留原配置、存档和已装版本。
+**v3.2.0 完整包**　内置 VODKA v0.7.7、LarpCity v1.3.1 三种显卡包、配套组件和解压工具。安装转译器和组件无需联网。可以原位更新，也可先退出程序再将新版同名目录覆盖到旧版，保留原配置、存档和已装版本。
+
+> **升级后首次启动游戏前**，请在「数据管理 → 历史存档」将重要的旧备份转为手动备份或导出。旧版备份未区分类型，会与自动备份一起保留最近 3 份。
 
 ## 主要功能
+
+- **[原地解压](docs/getting-started.md#原地解压)**　游戏装得下，压缩包和游戏却放不下时，可以到「工具」先分析空间。确认后会逐步删除原压缩包，重要资料请另留副本。[工具页](docs/launcher-tools.png) · [空间分析示例](docs/launcher-space.png)
 
 - **NVIDIA Shader Heap**　LarpCity 的 NVIDIA 包每次启动前按专用显存检查驱动设置，低于 11000 MiB 设为 1024 MiB，其余设为 2048 MiB。会覆盖自定义值，并对共用配置的版本持续生效。值相同免授权，无法读取显存或拒绝授权时继续启动。
 - **切换转译器**　VODKA 在官方界面调整设置并点 Play。LarpCity 按显卡自动推荐 NVIDIA、AMD 或 Intel Arc 包，也可手选版本和 XSS、XSX 入口。多个版本独立安装，共用当前档案。
 - **下载与更新**　游戏本体和主程序可分开下载，已有本体时只需补主程序。也可在下载列表安装转译器、更新启动器。
-- **管理存档**　启动前自动备份有变化的进度，支持导入、导出和恢复。新版首次启动时可从最近的低版本继承着色器和管线缓存。各版本独立保存、单独清理。
+- **管理存档**　启动前和退出后自动备份有变化的进度，重装后自动修复存档联接。「历史存档」支持恢复、命名、导出和删除。新版首次启动时可从最近的低版本继承着色器和管线缓存。
 - **离线教程**　搜索键鼠、Xbox 和 PlayStation 手柄操作。进游戏前点「浏览器阅读」，启动器退出后还能离线查阅。
 
 ## 快速开始
@@ -27,9 +31,9 @@ VIctory Launcher 是一款 Windows x64 便携启动器，支持通过 [VODKA](ht
 
 ## 界面预览
 
-| 下载游戏和转译器 | 备份存档和清理缓存 |
+| 下载游戏和转译器 | 存档管理与[历史存档](docs/launcher-history.png) |
 | :---: | :---: |
-| [![下载列表中的 VODKA 版本选择和启动器更新](docs/launcher-downloads.png)](docs/launcher-downloads.png) | [![数据管理中的统一存档和版本缓存](docs/launcher-data.png)](docs/launcher-data.png) |
+| [![下载列表中的 VODKA 版本选择和启动器更新](docs/launcher-downloads.png)](docs/launcher-downloads.png) | [![数据管理中的统一存档和自动备份](docs/launcher-data.png)](docs/launcher-data.png) |
 | **新手指南** | **键鼠与手柄按键对照** |
 | [![按使用场景浏览启动器新手指南](docs/launcher-guide.png)](docs/launcher-guide.png) | [![对照 Xbox、PlayStation 和两款转译器的默认键位](docs/launcher-controls.png)](docs/launcher-controls.png) |
 

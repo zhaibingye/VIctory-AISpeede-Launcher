@@ -16,6 +16,7 @@ native/larp-profile.cpp
 native/launch-game.cpp
 native/private-qbit.cpp
 native/tests/larp-profile-test.cpp
+native/unpack.cpp
 native/win-handle.h
 scripts/MakeLauncherIcon.java
 scripts/build-native.ps1
@@ -34,6 +35,7 @@ scripts/public/MSVC-V14-LICENSE.txt
 scripts/public/PUBLIC-PACKAGE.txt
 scripts/public/checks/CheckLocalImport.java
 scripts/public/checks/test-offline.ps1
+scripts/public/checks/test-unpack.py
 scripts/public/msvc-redist.sha256
 scripts/public/package.ps1
 scripts/public/prepare-bundles.py
@@ -86,6 +88,9 @@ src/main/kotlin/launcher/ReleaseTransfer.kt
 src/main/kotlin/launcher/ReleaseWorkspace.kt
 src/main/kotlin/launcher/Releases.kt
 src/main/kotlin/launcher/RuntimeController.kt
+src/main/kotlin/launcher/SaveHistory.kt
+src/main/kotlin/launcher/SaveLinks.kt
+src/main/kotlin/launcher/SaveViews.kt
 src/main/kotlin/launcher/SeedBackend.kt
 src/main/kotlin/launcher/SeedBackendInstall.kt
 src/main/kotlin/launcher/SeedBackendMetadata.kt
@@ -96,6 +101,7 @@ src/main/kotlin/launcher/SeedTelemetry.kt
 src/main/kotlin/launcher/SeedViews.kt
 src/main/kotlin/launcher/ShaderHeap.kt
 src/main/kotlin/launcher/Style.kt
+src/main/kotlin/launcher/ToolsPage.kt
 src/main/kotlin/launcher/TorrentClient.kt
 src/main/kotlin/launcher/TorrentFiles.kt
 src/main/kotlin/launcher/TorrentOwnership.kt
@@ -106,6 +112,7 @@ src/main/kotlin/launcher/Torrents.kt
 src/main/kotlin/launcher/Transfer.kt
 src/main/kotlin/launcher/TransferViews.kt
 src/main/kotlin/launcher/Translator.kt
+src/main/kotlin/launcher/Unpack.kt
 src/main/kotlin/launcher/UpdateController.kt
 src/main/kotlin/launcher/Views.kt
 src/main/kotlin/launcher/Vodka.kt
@@ -136,6 +143,7 @@ src/test/kotlin/launcher/LauncherUpdateTest.kt
 src/test/kotlin/launcher/PageLayoutTest.kt
 src/test/kotlin/launcher/ParallelReleaseTest.kt
 src/test/kotlin/launcher/ProgressStoreTest.kt
+src/test/kotlin/launcher/SaveHistoryTest.kt
 src/test/kotlin/launcher/QbitRuntimeTest.kt
 src/test/kotlin/launcher/ReleaseTransferTest.kt
 src/test/kotlin/launcher/SeedBackendTest.kt
@@ -145,7 +153,9 @@ src/test/kotlin/launcher/SplitDownloadCenterTest.kt
 src/test/kotlin/launcher/TorrentMultipartTest.kt
 src/test/kotlin/launcher/TorrentPartsTest.kt
 src/test/kotlin/launcher/TorrentTransferTest.kt
+src/test/kotlin/launcher/UnpackTest.kt
 src/test/kotlin/launcher/VodkaTest.kt
+third-party-notices/7zip-LICENSE.txt
 third-party-notices/Apache-2.0.txt
 third-party-notices/JVM-SOURCES.tsv
 third-party-notices/README.txt

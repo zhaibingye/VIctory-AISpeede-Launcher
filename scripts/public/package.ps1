@@ -63,10 +63,13 @@ function Require-SameList([string[]]$Expected, [string[]]$Actual, $label) {
 $jdkModules = Get-LauncherModules
 $resources = @('launcher-version.txt', 'bundles.txt', 'vodka-runtimes.txt', 'apply-update.ps1','ee-ci-runtime.sha256','tracker.txt','donate/wx.png','donate/zfb.jpg','icons/launcher.svg','community/qq-group.png','icons/mark-github-24.svg','icons/octicons-LICENSE.txt')
 $helpers = Get-LauncherHelpers
+Assert-PlainPath "$root/.build-tools/7zip/7z.dll"
+Assert-PlainPath "$root/.build-tools/7zip/src/CPP/7zip/Archive/IArchive.h"
 $notices = @('Apache-2.0.txt','JVM-SOURCES.tsv','kotlin-boost_LICENSE.txt','kotlin-COPYRIGHT.txt','kotlin-guava_license.txt','kotlin-gwt_license.txt','kotlin-threetenbp_license.txt','kotlinx-atomicfu-NOTICE.txt','kotlinx-coroutines-NOTICE.txt','kotlinx-serialization-NOTICE.txt','qBittorrent-AUTHORS.txt','qBittorrent-COPYING.GPLv2.txt','qBittorrent-COPYING.GPLv3.txt','qBittorrent-COPYING.txt','README.txt','skia-LICENSE.txt','skiko-NOTICE.txt','SOURCES.md') + @(
     'd3d12allocator-LICENSE.txt','expat-COPYING.txt','harfbuzz-COPYING.txt','icu-LICENSE.txt','libjpeg-turbo-LICENSE.md','libjpeg-turbo-README.ijg','libpng-LICENSE.txt','libwebp-COPYING.txt','libwebp-PATENTS.txt','README.txt','skia-expat-adapter-LICENSE.txt','skia-harfbuzz-adapter-LICENSE.txt','skia-wuffs-adapter-LICENSE.txt','zlib-LICENSE.txt' | ForEach-Object { "skia/$_" }
 )
 $assets = @('PUBLIC-PACKAGE.txt')
+$notices += '7zip-LICENSE.txt'
 $msvcNotices = @('MSVC-NOTICE.txt','MSVC-V14-LICENSE.txt','msvc-redist.sha256')
 $ee = Get-EEPins $root; $crt = Get-CRTPins $root
 $allRuntime = @($ee.Keys) + @($crt.Keys)
@@ -112,7 +115,8 @@ try {
         $stream = $entries[0].Open()
         try { if ((Get-StreamDigest $stream) -ne (Get-FileHash -LiteralPath "$root/src/main/resources/ee-ci-runtime.sha256").Hash) { throw 'Wrong EE inventory in launcher.jar.' } } finally { $stream.Dispose() }
     } finally { $jarCheck.Dispose() }
-    & "$project/scripts/build-native.ps1"
+    Copy-Plain "$root/native/unpack.cpp" "$project/native/unpack.cpp"
+    & "$project/scripts/build-native.ps1" -SevenZipHome "$root/.build-tools/7zip"
     & "$jdk/bin/java.exe" '-Djava.awt.headless=true' '-Dfile.encoding=UTF-8' -cp "$inputDir/*" "$project/scripts/MakeLauncherIcon.java" "$work/V.ico"
     if ($LASTEXITCODE) { throw 'Failed to render launcher icon.' }
     Assert-PlainPath "$root/NOTICE.txt"
