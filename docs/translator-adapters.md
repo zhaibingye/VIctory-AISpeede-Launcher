@@ -6,7 +6,7 @@
 
 `Translator.kt` 注册 VODKA 与 LarpCity。`Library.kt` 保留 `launcher.properties` 中的游戏、档案和下载位置，按 `vodka.engine` 或 `larp.engine` 选用。旧程序路径不参与选择。`larp.entry` 仅适用于 LarpCity。
 
-`Releases.kt` 按仓库和精确附件名枚举正式版。`ReleaseTransfer.kt` 下载到受管暂存，VODKA 需要同版 `SHA256SUMS.txt` 中唯一的 ZIP 摘要。`ReleaseArchive.kt` 检查路径、重复项、大小与 CRC，将通过检查的包同卷移动到安装目录。LarpCity 检查 FULL 包的显卡和版本。启动器自更新独立处理。
+`Releases.kt` 按仓库和精确附件名枚举正式版。`ReleaseTransfer.kt` 优先使用内置只读 ZIP，在线版本从各自的官方站下载到受管暂存。内置文件留在 app/bundles，清理任务时只处理下载工作目录。`ReleaseArchive.kt` 检查路径、重复项、大小与 CRC，将通过检查的包同卷移动到安装目录。LarpCity 检查 FULL 包的显卡和版本。启动器自更新独立处理。
 
 选用 LarpCity 后，`EngineController` 在后台并行查询版本和运行一次 `tools/gpu-probe.exe --adapters`。原生工具按 DXGI 高性能顺序列出硬件适配器。`LarpGpu.kt` 按 PCI 厂商 ID 匹配，缺少工具、超时或无法识别时默认 NVIDIA。手选的完整包只在当前会话生效，刷新时按发行标签和附件名重新定位。自动推荐按发行时间向前找同显卡包，启动时优先保留已选用的本地版本。
 
@@ -27,7 +27,7 @@
 
 `EngineCache.prepare` 在启动交接的游戏锁内复用 `LauncherData/Caches` 的登记记录。已有记录的副本不再继承，清理保留登记并移除来源说明。`CacheInheritance.kt` 只从同一适配器和显卡包中选取版本号严格更低、已有受管缓存的一个来源。下载的 VODKA 使用发行标签，导入时按需读取官方启动程序的产品版本资源。LarpCity 使用 BUILD.txt。无法比较的版本跳过。复制只读取 `cache/shaders` 和 `cache/pipelines`，先暂存再移动完整子目录，拒绝联接。中断后仅清理标识相符的私有暂存目录。
 
-`VodkaRuntime.kt` 从内置清单读取版本、发布方地址、压缩包成员和目标路径，按组件暂存和回滚。包内脚本只核对版本与文件名。9 个组件可跟随 HTTPS 跨域跳转，不比对固定 SHA-256。下载时检查响应声明的长度，解压时只提取指定文件。安装状态按 DLL 是否存在和基本文件头判断，不能确认文件来源或精确版本。`WebViewRuntime.kt` 独立检测机器和当前用户的 Evergreen 注册项。得到同意后下载微软安装程序，检查签名，安装完成后再次检测。
+EngineComponents.kt 按版本目录和转译器类型安装内置组件。VODKA 的 D3D12 必需，其余 11 项可选，两个 NR 版本分别存放，保留旧版脚本中的 9 项兼容检查。LarpCity 支持 SDL3、Streamline、MFG Unlocker 和 OptiScaler。组件按清单提取、分项暂存和回滚。安装状态按 DLL 是否存在和基本文件头判断，不能确认来源或精确版本。WebViewRuntime.kt 检测 Evergreen 注册项。得到同意后检查内置安装程序的微软签名，安装完成后再次检测。
 
 ## LarpCity 的 NVIDIA Shader Heap
 
@@ -45,4 +45,4 @@
 
 ## 验收边界
 
-本地使用隔离目录检查导入、更新、两种转译器的档案联接、下载完整性与失败回滚。使用官方 v0.7.0、v0.7.1、v0.7.2 Windows ZIP 进行离线安装与导入，分别核对了 164、166、182 个着色器资源文件。旧版安装记录可复用。在 Windows 隔离桌面打开过官方 v0.7.0 和 v0.7.2 主窗口，检查了交接和关窗释放锁。已测试 D3D12 安装和 v0.7.0 的 SDL3 安装。未点击 Play。安装或移除共享运行库、其他可选组件实装、显卡兼容和真实游戏读写需独立测试。通过完整往返后才能将对应版本加入 `VodkaAdapter.verifiedTags`。
+本地使用隔离目录检查导入、更新、两种转译器的档案联接、下载完整性与失败回滚。使用官方 v0.7.0、v0.7.1、v0.7.2 Windows ZIP 进行离线安装与导入，分别核对了 164、166、182 个着色器资源文件。旧版安装记录可复用。在 Windows 隔离桌面打开过官方 v0.7.0 和 v0.7.2 主窗口，检查了交接和关窗释放锁。已测试 D3D12 安装和 v0.7.0 的 SDL3 安装。未点击 Play。v3.0.0 完整包在隔离目录内验证了 v0.7.7 和三种 LarpCity v1.3.1 FULL 包的离线安装、全部组件安装及重复安装。共享运行库实际安装、可选组件在游戏中的效果、显卡兼容和真实游戏读写需独立测试。通过完整往返后才能将对应版本加入 `VodkaAdapter.verifiedTags`。

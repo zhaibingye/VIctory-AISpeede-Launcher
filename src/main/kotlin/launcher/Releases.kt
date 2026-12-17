@@ -45,24 +45,23 @@ internal fun InputStream.readReleaseResponse(limit: Int, checkpoint: () -> Unit)
 }
 
 internal object Releases {
-    private fun api(adapter: TranslatorAdapter) = "https://api.github.com/repos/${adapter.repo}/releases"
+    private fun api(adapter: TranslatorAdapter) = "https://${adapter.repo.substringBefore('/')}/api/v1/repos/${adapter.repo.substringAfter('/')}/releases"
     private val reserved = Regex("CON|PRN|AUX|NUL|CONIN\\$|CONOUT\\$|CLOCK\\$|(?:COM|LPT)[0-9¹²³]", RegexOption.IGNORE_CASE)
 
     private data class Published(val time: Instant, val id: Long, val meta: JsonObject)
     private val publicationOrder = compareBy<Published>({ it.time }, { it.id })
 
     fun history(adapter: TranslatorAdapter, log: (String) -> Unit,
-                priority: DownloadPriority = DownloadPriority.GITHUB,
                 open: (URI) -> HttpsURLConnection = DownloadHttp::connect): List<Release> =
-        cycleSources("获取${adapter.title}版本", priority, log) { source, _ ->
-            historyFromGitHub(adapter, source.proxy, log, open)
+        retry("获取${adapter.title}版本", adapter.title, log) { _ ->
+            historyFromPublisher(adapter, log, open)
         }
 
     /** Each attempt reads a coherent list from one source: never combine pages from different caches. */
-    private fun historyFromGitHub(adapter: TranslatorAdapter, proxy: Boolean, log: (String) -> Unit, open: (URI) -> HttpsURLConnection): List<Release> {
+    private fun historyFromPublisher(adapter: TranslatorAdapter, log: (String) -> Unit, open: (URI) -> HttpsURLConnection): List<Release> {
         val published = mutableListOf<Published>()
-        for (page in 1..1000) {
-            val count = request("${api(adapter)}?per_page=100&page=$page", proxy, open) { bytes ->
+        for (page in 1..100) {
+            val count = request("${api(adapter)}?limit=20&page=$page", false, open) { bytes ->
                 parseJson(bytes) { json ->
                     val entries = json.asJsonArray
                     for (entry in entries) {
@@ -74,7 +73,7 @@ internal object Releases {
                     entries.size()
                 }
             }
-            if (count < 100) {
+            if (count < 20) {
                 val versions = published.sortedWith(publicationOrder.reversed()).flatMap {
                     try { select(adapter, it.meta) } catch (_: IOException) { emptyList() }
                 }.distinctBy { it.key }
@@ -90,8 +89,10 @@ internal object Releases {
         if (meta.githubFlag("draft") != false || meta.githubFlag("prerelease") != false ||
             meta.githubText("published_at") == null) return emptyList()
         val tag = meta.githubText("tag_name") ?: fail("Missing release tag")
-        val assets = uploadedAssets(meta)
-        if (adapter == VodkaAdapter && assets.count { it == "SHA256SUMS.txt" } != 1) return emptyList()
+        val assets = (meta["assets"] as? JsonArray)?.mapNotNull {
+            val asset = it.asJsonObject
+            if (asset.has("state") && asset.githubText("state") != "uploaded") null else asset.githubText("name")
+        } ?: return emptyList()
         return adapter.variants.mapNotNull { variant ->
             val asset = assets.singleOrNull { it == adapter.asset(tag, variant) } ?: return@mapNotNull null
             Release(tag, false, asset, EngineBuild(adapter, variant)).also(::validateIdentity)
@@ -109,8 +110,8 @@ internal object Releases {
     }
 
     /** The UI can construct this on the EDT. Files, locks and connections are opened only by run/cancel. */
-    internal fun transfer(release: Release, destination: Path, priority: DownloadPriority = DownloadPriority.AUTO.resolved()): ManagedTransfer =
-        ReleaseTransfer(release, destination, stateDir.resolve("engine-transfers"), priority = priority)
+    internal fun transfer(release: Release, destination: Path): ManagedTransfer =
+        ReleaseTransfer(release, destination, stateDir.resolve("engine-transfers"))
 
     fun install(release: Release, destination: Path, log: (String) -> Unit): Path =
         transfer(release, destination).run(TransferControl({}), log)
@@ -126,29 +127,21 @@ internal object Releases {
             fail("Unsafe or unsupported release identity")
     }
 
-    /** One complete retry in the same order, always starting with the selected source. */
-    internal fun <T> cycleSources(label: String, priority: DownloadPriority, log: (String) -> Unit = {},
-                                  control: TransferControl? = null, action: (ReleaseSource, String) -> T): T {
-        val sources = priority.sources()
+    internal fun <T> retry(label: String, source: String, log: (String) -> Unit = {},
+                           control: TransferControl? = null, action: (String) -> T): T {
         var last: IOException? = null
-        val failures = mutableListOf<String>()
-        repeat(RELEASE_ROUNDS) { round ->
-            for (source in sources) {
+        repeat(RELEASE_ROUNDS) { attempt ->
+            DownloadHttp.checkRequest(control)
+            val detail = "$source (${attempt + 1}/$RELEASE_ROUNDS)"
+            log("$label：$detail")
+            try { return action(detail) }
+            catch (e: IOException) {
                 DownloadHttp.checkRequest(control)
-                val detail = "${source.title} (${round + 1}/$RELEASE_ROUNDS)"
-                log("$label：$detail")
-                try { return action(source, detail) }
-                catch (e: IOException) {
-                    DownloadHttp.checkRequest(control)
-                    last = e
-                    val note = "$detail：${(e.localizedMessage ?: e.toString()).take(700)}"
-                    failures += note
-                    log("$label：$note")
-                }
+                last = e
+                log("$label：$detail · ${e.message}")
             }
         }
-        val order = sources.joinToString(" → ") { it.title }
-        throw ReleaseSourcesExhausted("$label：$order 已尝试 $RELEASE_ROUNDS 轮，均未成功。\n${failures.joinToString("\n")}", last)
+        throw ReleaseSourcesExhausted("$label：$source 已重试 3 次。\n${last?.message}", last)
     }
 
     internal fun <T> releaseJson(url: String, proxy: Boolean, open: (URI) -> HttpsURLConnection, decode: (JsonObject) -> T): T =
@@ -167,22 +160,9 @@ internal object Releases {
     private fun <T> parseJson(bytes: ByteArray, decode: (JsonElement) -> T): T = try {
         decode(JsonParser.parseString(bytes.toString(UTF_8)))
     } catch (e: TransferInterrupted) { throw e }
-      catch (e: RuntimeException) { throw IOException("Invalid GitHub release metadata", e) }
-
-    internal fun vodkaDigest(release: Release, proxy: Boolean, control: TransferControl,
-                             open: (URI) -> HttpsURLConnection): String {
-        val url = assetUrl(release).substringBeforeLast('/') + "/SHA256SUMS.txt"
-        return DownloadHttp.exchange(url, proxy, HttpContent.RELEASE_FILE, control, emptyMap(), open) { c, status ->
-            if (status != 200) fail("VODKA 校验表下载失败 HTTP $status")
-            val text = c.inputStream.use { it.readReleaseResponse(64 * 1024, control::checkpoint) }
-                .toString(UTF_8).removePrefix("\uFEFF")
-            val line = Regex("""([a-fA-F0-9]{64})\s+\*?vodka-win64\.zip""")
-            text.lineSequence().mapNotNull { line.matchEntire(it.trim())?.groupValues?.get(1) }
-                .singleOrNull()?.lowercase() ?: fail("VODKA 校验表缺少唯一的 $VODKA_ZIP 摘要")
-        }
-    }
+      catch (e: RuntimeException) { throw IOException("无效的版本信息", e) }
 
     private fun segment(s: String) = URLEncoder.encode(s, UTF_8).replace("+", "%20")
-    internal fun assetUrl(release: Release) = "https://github.com/${requireNotNull(release.build).adapter.repo}/releases/download/${segment(release.tag)}/${segment(release.name)}"
+    internal fun assetUrl(release: Release) = "${requireNotNull(release.build).adapter.site}/releases/download/${segment(release.tag)}/${segment(release.name)}"
     private fun fail(message: String): Nothing = throw IOException(message)
 }

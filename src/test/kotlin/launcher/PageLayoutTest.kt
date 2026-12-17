@@ -268,7 +268,7 @@ class PageLayoutTest {
         assertEquals(AUTHOR_URL, aboutLinks.first().url)
         assertTrue(aboutLinks.first().description.contains("启动器作者的 B 站主页"))
         assertEquals(listOf("https://github.com/zhaibingye/VIctory-AISpeede-Launcher",
-            "https://github.com/skuza-oss/vodka", "https://github.com/larpcity/larp"), aboutLinks.drop(1).map { it.url })
+            "https://git.gtahub.st/skuza/vodka/releases", "https://git.larpcity.xyz/larpcity/larp/releases"), aboutLinks.drop(1).map { it.url })
         assertTrue(aboutLinks.all { it.description.isNotBlank() })
         assertEquals("https://space.bilibili.com/76477241", AUTHOR_URL)
         assertEquals("https://qm.qq.com/q/32a3v9eKHY", QQ_GROUP_URL)

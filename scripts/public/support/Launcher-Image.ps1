@@ -8,6 +8,18 @@ function Get-LauncherHelpers {
     return @('gpu-probe.exe','larp-profile.exe','launch-game.exe','private-qbit.dll')
 }
 
+# Fixed destination names let the v2.3 updater replace the files in app/ by name.
+function Get-LauncherBundles([string]$Root) {
+    $dir = "$Root/build/offline-bundles"
+    foreach ($catalog in 'bundles.txt','vodka-runtimes.txt') {
+        if (![IO.File]::Exists("$dir/$catalog") -or
+            [IO.File]::ReadAllText("$dir/$catalog") -cne [IO.File]::ReadAllText("$Root/src/main/resources/$catalog")) {
+            throw "Missing or stale $catalog. Run python scripts/public/prepare-bundles.py first."
+        }
+    }
+    return @('vodka.zip','larp-nvidia.zip','larp-amd.zip','larp-arc.zip','components.zip','MicrosoftEdgeWebView2RuntimeInstallerX64.exe')
+}
+
 function New-LauncherImage {
     param(
         [Parameter(Mandatory)][string]$Jdk,

@@ -67,6 +67,7 @@ internal class DownloadCenter(val log: (String) -> Unit, val changed: () -> Unit
         // A failed worker may lose its transient pending flag. Only a removal acknowledgement discharges cleanup.
         val cleanups = mutableMapOf<SeedPart, PartAction>()
         var commandDuringRun = false
+        var onPurged: ((Throwable?) -> Unit)? = null
     }
     private val slots = mutableMapOf<DownloadKind, Slot>()
     var closing by mutableStateOf(false)
@@ -265,6 +266,24 @@ internal class DownloadCenter(val log: (String) -> Unit, val changed: () -> Unit
         }
         launch(slot)
     }
+    /** Reuse the cancellation barrier. Only notify the updater once all range workers and
+     * file handles are gone and purge has finished. A committed install cannot be switched. */
+    fun purgeLauncherForSwitch(done: (Throwable?) -> Unit): Boolean {
+        edt()
+        if (disposed || closing) return false
+        val slot = slots[DownloadKind.LAUNCHER]
+        if (slot == null || slot.row.canDismiss) {
+            done(null)
+            return true
+        }
+        if (!slot.row.canCancel(true) || slot.onPurged != null) return false
+        if (slot.attempt != null && !request(slot, TransferStop.PURGE)) return false
+        slot.onPurged = done
+        if (slot.attempt == null) clean(slot, TransferStop.PURGE)
+        publish()
+        return true
+    }
+
     fun cancel(kind: DownloadKind, purge: Boolean, authorize: () -> Boolean = { true }) {
         edt(); if (disposed || closing) return
         val slot = slots[kind]?.takeIf { it.row.canCancel(purge) } ?: return
@@ -303,7 +322,10 @@ internal class DownloadCenter(val log: (String) -> Unit, val changed: () -> Unit
                     slot.attempt = null
                     if (error == null) slots.remove(slot.row.kind)
                     else fail(slot, "取消未完成，请重试相同的取消操作：${detail(error)}")
+                    val callback = slot.onPurged
+                    slot.onPurged = null
                     publish()
+                    if (!disposed && !closing) callback?.invoke(error)
                 }
             }
         }

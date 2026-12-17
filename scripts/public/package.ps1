@@ -61,7 +61,7 @@ function Require-SameList([string[]]$Expected, [string[]]$Actual, $label) {
     if ($diff) { throw "Unexpected $label inventory: $($diff | Out-String)" }
 }
 $jdkModules = Get-LauncherModules
-$resources = @('launcher-version.txt', 'vodka-runtimes.txt', 'apply-update.ps1','ee-ci-runtime.sha256','tracker.txt','donate/wx.png','donate/zfb.jpg','icons/launcher.svg','community/qq-group.png','icons/mark-github-24.svg','icons/octicons-LICENSE.txt')
+$resources = @('launcher-version.txt', 'bundles.txt', 'vodka-runtimes.txt', 'apply-update.ps1','ee-ci-runtime.sha256','tracker.txt','donate/wx.png','donate/zfb.jpg','icons/launcher.svg','community/qq-group.png','icons/mark-github-24.svg','icons/octicons-LICENSE.txt')
 $helpers = Get-LauncherHelpers
 $notices = @('Apache-2.0.txt','JVM-SOURCES.tsv','kotlin-boost_LICENSE.txt','kotlin-COPYRIGHT.txt','kotlin-guava_license.txt','kotlin-gwt_license.txt','kotlin-threetenbp_license.txt','kotlinx-atomicfu-NOTICE.txt','kotlinx-coroutines-NOTICE.txt','kotlinx-serialization-NOTICE.txt','qBittorrent-AUTHORS.txt','qBittorrent-COPYING.GPLv2.txt','qBittorrent-COPYING.GPLv3.txt','qBittorrent-COPYING.txt','README.txt','skia-LICENSE.txt','skiko-NOTICE.txt','SOURCES.md') + @(
     'd3d12allocator-LICENSE.txt','expat-COPYING.txt','harfbuzz-COPYING.txt','icu-LICENSE.txt','libjpeg-turbo-LICENSE.md','libjpeg-turbo-README.ijg','libpng-LICENSE.txt','libwebp-COPYING.txt','libwebp-PATENTS.txt','README.txt','skia-expat-adapter-LICENSE.txt','skia-harfbuzz-adapter-LICENSE.txt','skia-wuffs-adapter-LICENSE.txt','zlib-LICENSE.txt' | ForEach-Object { "skia/$_" }
@@ -146,6 +146,13 @@ try {
     foreach ($rel in 'runtime/legal/java.base/LICENSE','runtime/bin/server/jvm.dll','runtime/bin/awt.dll','runtime/bin/fontmanager.dll') {
         if (![IO.File]::Exists("$image/$rel")) { throw "Missing runtime file: $rel" }
     }
+    $bundleDir = "$root/build/offline-bundles"
+    Assert-PlainPath "$bundleDir/bundles.txt"
+    Assert-PlainPath "$bundleDir/vodka-runtimes.txt"
+    foreach ($file in (Get-LauncherBundles $root)) {
+        Copy-Plain "$bundleDir/$file" "$image/app/bundles/$file"
+        $assets += "app/bundles/$file"
+    }
     # Pinned JDK/jlink file list includes the runtime configuration and module licenses.
     $files = @(Get-PlainFiles $image); $relative = @($files | ForEach-Object { $_.FullName.Substring($image.Length+1).Replace('\','/') })
     $expected = @("$name.exe", "app/$name.cfg", 'app/.jpackage.xml','NOTICE.txt','LICENSE','third-party-notices/JDK-NOTICE','third-party-notices/ee-ci-runtime.sha256') + $assets + @(($helpers + $allRuntime) | ForEach-Object { "tools/$_" }) + @($msvcNotices | ForEach-Object { "third-party-notices/$_" }) + @($jars | ForEach-Object { "app/$_" }) + @($notices | ForEach-Object { "third-party-notices/$_" })
@@ -160,7 +167,8 @@ try {
         foreach ($rel in $relative) {
             $entryName = "$name/$rel"; Assert-PlainPath "$image/$rel"
             $digests.Add($entryName, (Get-FileHash -LiteralPath "$image/$rel").Hash)
-            $null = [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, "$image/$rel", $entryName, 'Optimal')
+            $compression = if ($rel.StartsWith('app/bundles/')) { 'NoCompression' } else { 'Optimal' }
+            $null = [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, "$image/$rel", $entryName, $compression)
         }
     } finally { $zip.Dispose() }
     # Re-open the actual finished ZIP, reject missing/extra/duplicate names and re-hash every uncompressed file.

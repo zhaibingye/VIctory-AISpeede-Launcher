@@ -85,7 +85,7 @@ internal fun runtimeStep(phase: DownloadPhase?) = when (phase) {
 internal data class LaunchRequest(
     val target: Path, val requested: Set<DownloadKind>, val missing: Set<DownloadKind>,
     val adapter: TranslatorAdapter, val local: LocalEngine?, val version: Release?,
-    val dir: Path?, val priority: DownloadPriority, val limit: Int
+    val dir: Path?, val limit: Int
 ) {
     val localOnly get() = local != null && requested.isEmpty()
     val offerSelectionOnly get() = local != null && DownloadKind.GAME in requested
@@ -100,13 +100,14 @@ internal data class LaunchRequest(
             append("是否选用此版本并继续启动？")
             return@buildString
         }
-        appendLine("需要下载${launchFileNames(requested, programOnly = dir != null)}。")
+        val action = if (version == null) "下载" else "准备"
+        appendLine("需要$action${launchFileNames(requested, programOnly = dir != null)}。")
         if (DownloadKind.GAME in requested) appendLine("游戏目录：${dir ?: target}")
         if (version != null) appendLine("转译器目录：$engineRoot")
         if (dir != null) appendLine("主程序 ZIP 会保留并解压到 $dir，已有同名入口会先备份。")
         val waiting = if (local == null) missing else missing - DownloadKind.ENGINE
         appendLine("请保持启动器打开，${launchFileNames(waiting, programOnly = dir != null)}安装完成后将打开 $adapter。")
-        if (version != null) appendLine("\n${version.name}\n${transfers.releaseDownloadNotice(version, priority)}")
+        if (version != null) appendLine("\n${version.name}\n${transfers.releaseDownloadNotice(version)}")
         if (DownloadKind.GAME in requested) appendLine("\n${transfers.gameDownloadNotice(limit)}")
     }
 

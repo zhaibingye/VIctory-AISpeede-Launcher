@@ -1,4 +1,4 @@
-# VODKA v0.7.0 / scripts/get-runtimes.ps1 • skuza-oss/vodka (GPL-3.0-or-later)
+# VODKA 0.7.7 GUI runtimes + LarpCity 1.3.1 OptiScaler payload
 # id | version | destination | publisher URL | archive member (empty for direct downloads)
 D3D12|1.620.2|D3D12/D3D12Core.dll|https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.d3d12/1.620.2/microsoft.direct3d.d3d12.1.620.2.nupkg|build/native/bin/x64/D3D12Core.dll
 D3D12|1.620.2|D3D12/LICENSE.txt|https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.d3d12/1.620.2/microsoft.direct3d.d3d12.1.620.2.nupkg|LICENSE.txt
@@ -36,3 +36,27 @@ XeSS|3.0.2|xess/libxell.dll|https://github.com/intel/xess/releases/download/v3.0
 XeSS|3.0.2|xess/LICENSE.txt|https://github.com/intel/xess/releases/download/v3.0.2/XeSS_SDK_3.0.2.zip|LICENSE.txt
 SDL3|3.4.20|SDL3.dll|https://github.com/libsdl-org/SDL/releases/download/release-3.4.20/SDL3-3.4.20-win32-x64.zip|SDL3.dll
 SDL3|3.4.20|sdl3-license.txt|https://github.com/libsdl-org/SDL/releases/download/release-3.4.20/SDL3-3.4.20-win32-x64.zip|LICENSE.txt
+
+FrameWarp|310.7|dlss/nvngx_latewarp.dll|https://github.com/skuza-oss/vodka-runtimes/releases/download/latewarp-310.7/nvngx_latewarp.dll|
+NR|310.9.16|dlss/nvngx_dlssnr.dll|https://github.com/ShyVortex/dlss-unlocked/releases/download/NR-v0.10.11/dlss-unlocked-standalone-NR-v0.10.11.zip|OptiScaler/streamline/nvngx_dlssnr.dll
+NRCompat|310.9.16|dlss-nr-compat/nvngx_dlssnr.dll|https://github.com/ShyVortex/dlss-unlocked/releases/download/NR-v0.10.11/dlss-unlocked-standalone-NR-v0.10.11.zip|nvngx_dlssnr.dll
+OptiScaler|0.9.5|fakenvapi.ini|https://github.com/optiscaler/OptiScaler/releases/download/v0.9.5/Optiscaler_0.9.5-final.20261116.7z|fakenvapi.ini
+OptiScaler|0.9.5|Licenses/DirectX_LICENSE.txt|https://github.com/optiscaler/OptiScaler/releases/download/v0.9.5/Optiscaler_0.9.5-final.20261116.7z|Licenses/DirectX_LICENSE.txt
+OptiScaler|0.9.5|Licenses/FidelityFX_v1_LICENSE.md|https://github.com/optiscaler/OptiScaler/releases/download/v0.9.5/Optiscaler_0.9.5-final.20261116.7z|Licenses/FidelityFX_v1_LICENSE.md
+OptiScaler|0.9.5|Licenses/FidelityFX_v2_LICENSE.md|https://github.com/optiscaler/OptiScaler/releases/download/v0.9.5/Optiscaler_0.9.5-final.20261116.7z|Licenses/FidelityFX_v2_LICENSE.md
+OptiScaler|0.9.5|Licenses/XeSS_LICENSE.txt|https://github.com/optiscaler/OptiScaler/releases/download/v0.9.5/Optiscaler_0.9.5-final.20261116.7z|Licenses/XeSS_LICENSE.txt
+OptiScaler|0.9.5|OptiScaler.ini|https://github.com/optiscaler/OptiScaler/releases/download/v0.9.5/Optiscaler_0.9.5-final.20261116.7z|OptiScaler.ini
+OptiScaler|0.9.5|amd_fidelityfx_dx12.dll|https://github.com/optiscaler/OptiScaler/releases/download/v0.9.5/Optiscaler_0.9.5-final.20261116.7z|amd_fidelityfx_dx12.dll
+OptiScaler|0.9.5|amd_fidelityfx_framegeneration_dx12.dll|https://github.com/optiscaler/OptiScaler/releases/download/v0.9.5/Optiscaler_0.9.5-final.20261116.7z|amd_fidelityfx_framegeneration_dx12.dll
+OptiScaler|0.9.5|amd_fidelityfx_framegeneration_vk.dll|https://github.com/optiscaler/OptiScaler/releases/download/v0.9.5/Optiscaler_0.9.5-final.20261116.7z|amd_fidelityfx_framegeneration_vk.dll
+OptiScaler|0.9.5|amd_fidelityfx_upscaler_dx12.dll|https://github.com/optiscaler/OptiScaler/releases/download/v0.9.5/Optiscaler_0.9.5-final.20261116.7z|amd_fidelityfx_upscaler_dx12.dll
+OptiScaler|0.9.5|amd_fidelityfx_upscaler_vk.dll|https://github.com/optiscaler/OptiScaler/releases/download/v0.9.5/Optiscaler_0.9.5-final.20261116.7z|amd_fidelityfx_upscaler_vk.dll
+OptiScaler|0.9.5|amd_fidelityfx_vk.dll|https://github.com/optiscaler/OptiScaler/releases/download/v0.9.5/Optiscaler_0.9.5-final.20261116.7z|amd_fidelityfx_vk.dll
+OptiScaler|0.9.5|D3D12_Optiscaler/D3D12Core.dll|https://github.com/optiscaler/OptiScaler/releases/download/v0.9.5/Optiscaler_0.9.5-final.20261116.7z|D3D12_Optiscaler/D3D12Core.dll
+OptiScaler|0.9.5|dlssg_to_fsr3_amd_is_better.dll|https://github.com/optiscaler/OptiScaler/releases/download/v0.9.5/Optiscaler_0.9.5-final.20261116.7z|dlssg_to_fsr3_amd_is_better.dll
+OptiScaler|0.9.5|fakenvapi.dll|https://github.com/optiscaler/OptiScaler/releases/download/v0.9.5/Optiscaler_0.9.5-final.20261116.7z|fakenvapi.dll
+OptiScaler|0.9.5|libxell.dll|https://github.com/optiscaler/OptiScaler/releases/download/v0.9.5/Optiscaler_0.9.5-final.20261116.7z|libxell.dll
+OptiScaler|0.9.5|libxess.dll|https://github.com/optiscaler/OptiScaler/releases/download/v0.9.5/Optiscaler_0.9.5-final.20261116.7z|libxess.dll
+OptiScaler|0.9.5|libxess_dx11.dll|https://github.com/optiscaler/OptiScaler/releases/download/v0.9.5/Optiscaler_0.9.5-final.20261116.7z|libxess_dx11.dll
+OptiScaler|0.9.5|libxess_fg.dll|https://github.com/optiscaler/OptiScaler/releases/download/v0.9.5/Optiscaler_0.9.5-final.20261116.7z|libxess_fg.dll
+OptiScaler|0.9.5|dxgi.dll|https://github.com/optiscaler/OptiScaler/releases/download/v0.9.5/Optiscaler_0.9.5-final.20261116.7z|OptiScaler.dll

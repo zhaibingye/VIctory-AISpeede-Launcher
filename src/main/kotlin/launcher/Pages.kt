@@ -162,7 +162,7 @@ import java.nio.file.Path
                 val items = releases.map { v ->
                     val installed = app.localVersions.any { it.matches(v) }
                     val badge = if (larp != null && v == selected) " · ${larp.badge}" else ""
-                    Choice(v.key, v.label + badge + (if (installed) " · 已安装" else ""))
+                    Choice(v.key, v.label + badge + (if (v in app.bundled) " · 内置" else "") + (if (installed) " · 已安装" else ""))
                 }
                 val prompt = if (larp?.pending == true) "自动匹配中，可手动选择" else "请选择正式版本"
                 ChoiceMenu("下载版本", items.firstOrNull { it.value == selected?.key } ?: Choice("", prompt), items) { choice ->
@@ -177,7 +177,7 @@ import java.nio.file.Path
                     engineBusy -> Action("查看进度", app::showDownloadCenter)
                     local != null -> Action(if (app.engine == local.exe) "已选用" else "选用此版本",
                         { app.selectEngine(local) }, app.engine != local.exe, primary = true)
-                    else -> Action("下载", app::installEngine, selected != null && !app.lookup, primary = true, symbol = Mark.DOWN)
+                    else -> Action(if (selected != null && selected in app.bundled) "离线安装" else "下载", app::installEngine, selected != null && !app.lookup, primary = true, symbol = Mark.DOWN)
                 }
             }
             if (app.releaseLookupFailed || app.downloads.rows.any { it.kind == DownloadKind.ENGINE && it.sourcesExhausted })
@@ -185,6 +185,7 @@ import java.nio.file.Path
         } else Panel("启动器", Mark.DOWN, "当前 v${LauncherUpdates.current}") {
             val update = app.launcherUpdate
             Body(update.message)
+            UpdateSourcePicker(app)
             Actions {
                 when {
                     update is LauncherUpdateStatus.Ready -> Action("更新并重启", app::applyLauncherUpdate, primary = true)
@@ -199,24 +200,34 @@ import java.nio.file.Path
                 ManualDownloadFallback(app, launcher = true)
         }
     }
-    if (app.adapter == VodkaAdapter) VodkaRuntimePanel(app)
+    RuntimePanel(app)
 }
 
-@Composable private fun VodkaRuntimePanel(app: LauncherState) {
+@Composable internal fun UpdateSourcePicker(app: LauncherState) {
+    val selected = app.downloadPriority
+    if (app.switchingSource) Body("正在停止旧线路并清理下载进度……")
+    else if (app.launcherUpdate !is LauncherUpdateStatus.Ready) {
+        OptionMenu(downloadPriorityOption, Choice(selected.key, selected.label), downloadPriorityOption.choices, app::setDownloadPriority)
+        Body("同源最多重试 3 次，支持断点续传。切换下载源会删除旧进度，未完成的任务将从头下载。")
+    }
+}
+
+@Composable private fun RuntimePanel(app: LauncherState) {
     val busy = app.downloads.slotInUse(DownloadKind.RUNTIME)
     val engine = app.engine
-    var selected by remember(engine) { mutableStateOf(emptySet<VodkaRuntime>()) }
-    LaunchedEffect(engine, busy) {
+    var selected by remember(engine, app.adapter) { mutableStateOf(emptySet<EngineComponent>()) }
+    LaunchedEffect(engine, app.adapter, busy) {
         if (!busy) app.refreshRuntimes() else selected = emptySet()
     }
-    Panel("VODKA 运行库", Mark.CHIP, app.localVersions.firstOrNull { it.exe == engine }?.label) {
+    Panel("${app.adapter} 组件", Mark.CHIP, app.localVersions.firstOrNull { it.exe == engine }?.label) {
         if (engine == null) {
-            Body("安装或选用一个本地版本后，可在这里管理组件。首次打开时自动补齐 D3D12。")
+            Body("安装或选用一个本地版本后，可在这里管理内置组件。")
         } else {
-            Body("组件只安装到当前版本。D3D12 会自动补齐，其他组件按需勾选。请在官方界面启用相应功能。")
+            Body(if (app.adapter == VodkaAdapter) "首次启动自动补齐 D3D12。其他组件按需勾选，画面选项请在官方界面启用。"
+                else "仅安装到当前版本。外部 MFG 需要 Streamline。OptiScaler 会在 bin 中安装 dxgi.dll，保留已有 INI 设置。")
             if (app.runtimeNote.isNotBlank()) Body(app.runtimeNote)
             val states = app.runtimeStatus
-            for ((group, items) in VodkaRuntime.entries.filter { it in states }.groupBy { it.group }) {
+            for ((group, items) in EngineComponent.entries.filter { it in states }.groupBy { it.group }) {
                 Eyebrow(group)
                 Tiles(items, 730.dp) { item ->
                     val status = states.getValue(item)
@@ -258,10 +269,9 @@ import java.nio.file.Path
         Body("仅影响新游戏任务及原始 ZIP。转译器始终安装到启动器目录的 engines。")
         ArchiveLocation(app, gameBusy)
     }
-    Panel("启动器与转译器下载来源", Mark.DOWN) {
-        val priority = app.downloadPriority
-        OptionMenu(downloadPriorityOption, Choice(priority.key, priority.label), downloadPriorityOption.choices, app::setDownloadPriority)
-        Body("每轮顺序：${priority.describe()}。两个来源都失败后再试一轮。VODKA 核对同版 SHA-256 清单，LarpCity 和启动器更新请自行确认来源。")
+    Panel("启动器下载", Mark.DOWN) {
+        UpdateSourcePicker(app)
+        Body("转译器优先使用内置包，其他版本直接从各自的官方发布站下载。")
     }
     Panel("P2P 下载限速", Mark.SLIDERS) {
         var text by remember(app.downloadMiB) { mutableStateOf(app.downloadMiB.toString()) }

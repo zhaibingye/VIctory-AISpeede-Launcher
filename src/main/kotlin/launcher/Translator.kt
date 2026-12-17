@@ -29,6 +29,7 @@ internal data class PackageReceipt(val name: String, val text: String)
 internal sealed class TranslatorAdapter(
     val id: String, val title: String, val repo: String, val layout: EngineLayout
 ) {
+    val site = "https://$repo"
     val binary = layout.entry.fileName.toString()
     abstract fun importPath(selected: Path): Path
     abstract fun copyProgram(original: LocalEngine, root: Path): LocalEngine
@@ -54,7 +55,7 @@ internal data class RuntimePlan(
     }
 }
 
-internal object LarpAdapter : TranslatorAdapter("larp", "LarpCity", "larpcity/larp",
+internal object LarpAdapter : TranslatorAdapter("larp", "LarpCity", "git.larpcity.xyz/larpcity/larp",
     EngineLayout(Path.of("app/Larp"), Path.of("bin/larp.exe"))) {
     override fun importPath(selected: Path) = when {
         !Files.isDirectory(selected) -> selected

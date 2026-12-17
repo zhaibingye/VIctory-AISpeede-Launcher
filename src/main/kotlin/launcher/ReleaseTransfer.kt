@@ -36,7 +36,7 @@ internal class ReleaseMeter(private val control: TransferControl, private val na
 /** Injectable TLS transport only for offline synthetic tests. No I/O until run. */
 internal class ReleaseTransfer(private val release: Release, destination: Path, stateHome: Path,
                               private val launcher: LauncherUpdateImage? = null,
-                              private val priority: DownloadPriority = DownloadPriority.GITHUB,
+                              private val priority: DownloadPriority = DownloadPriority.MIRROR,
                               private val open: (URI) -> HttpsURLConnection = DownloadHttp::connect) : ManagedTransfer {
     private val root = destination.toAbsolutePath().normalize()
     private val index = ReleaseIndex(stateHome.toAbsolutePath().normalize(), root, release,
@@ -55,17 +55,35 @@ internal class ReleaseTransfer(private val release: Release, destination: Path, 
         releaseDirs(root, create = true)
         releaseCheck(Files.notExists(version, NOFOLLOW_LINKS)) { "Install directory already exists: $version (not overwritten)" }
         val w = index.acquire()
-        val archive = stageArchive(w, control, log)
+        if (launcher != null) {
+            val old = w.state.getProperty("source")
+            if (old != priority.key) {
+                // Includes old multi-route workspaces and interrupted switches.
+                for (item in Files.newDirectoryStream(w.dir).use { it.toList() }) w.remove(item, control::checkpoint)
+                w.state.keys.removeIf { it.toString() !in setOf("claim", "owner", "secret") }
+            }
+            w.state.setProperty("source", priority.key)
+            w.state.setProperty("launcher.version", launcher.update.version.toString())
+            index.save(w.state)
+        }
+        val local = if (launcher == null) OfflineBundles.archive(release) else null
+        val archive = if (local != null) {
+            releaseDirs(local.parent)
+            StagedArchive(local, releaseChannel(local, false), "内置资源")
+        } else stageArchive(w, control, log)
         val exe = archive.lease.use {
             control.checkpoint()
-            log("下载完成，正在安装 ${release.name}")
+            // Only downloaded ZIPs belong to the mutable workspace. Bundled archives
+            // are pinned read-only in app/bundles and are never passed to workspace cleanup.
+            if (archive.slot != null) w.check(archive.file, false)
+            log("${archive.source} · 正在安装 ${release.name}")
             try {
-                extractRelease(w, archive.slot.file, version, control, release.name, archive.source, launcher, release)
+                extractRelease(w, archive.file, version, control, release.name, archive.source, launcher, release)
             } catch (e: TransferInterrupted) {
                 throw e // A pause during extraction keeps the completed download.
             } catch (e: Exception) {
                 // A corrupt package must not trap the next manual retry in the same cached bytes.
-                if (!control.committed) try { archive.slot.reset() } catch (failure: IOException) { e.addSuppressed(failure) }
+                if (!control.committed) try { archive.slot?.reset() } catch (failure: IOException) { e.addSuppressed(failure) }
                 throw e
             }
         }
@@ -74,15 +92,13 @@ internal class ReleaseTransfer(private val release: Release, destination: Path, 
         log("Installed: $exe"); exe
     }
 
-    private class StagedArchive(val slot: Slot, val lease: FileChannel, val source: String)
+    private inner class StagedArchive(val file: Path, val lease: FileChannel, val source: String, val slot: Slot? = null)
 
     private fun stageArchive(w: ReleaseWorkspace, control: TransferControl, log: (String) -> Unit): StagedArchive {
-        val slots = priority.sources().associateWith { Slot(w, it, control) }
-        slots.values.firstNotNullOfOrNull {
-            try { it.openComplete("${it.source} · 本地缓存") } catch (_: IOException) { null }
-        }?.let { return it }
-        return Releases.cycleSources("下载 ${release.name}", priority, log, control) { route, detail ->
-            val slot = slots.getValue(route)
+        val source = if (launcher == null) requireNotNull(release.build).adapter.title + " 官方" else priority.label
+        val slot = Slot(w, source, control)
+        slot.openComplete("$source · 本地缓存")?.let { return it }
+        return Releases.retry("下载 ${release.name}", source, log, control) { detail ->
             control.retainPartialProgress(true)
             control.report(TransferMeter(release.name, "连接下载源", detail = detail))
             slot.download(detail)
@@ -115,13 +131,11 @@ internal class ReleaseTransfer(private val release: Release, destination: Path, 
         data class Parallel(val representation: RangeRepresentation) : BodyReceipt
     }
 
-    /** Use a separate staging file and HTTP validators for each source. Never carry If-Range across mirrors. */
-    private inner class Slot(val w: ReleaseWorkspace, route: ReleaseSource, val control: TransferControl) {
-        val source = route.title
-        private val proxy = route.proxy
-        private val key = if (proxy) "mirror." else "official."
+    private inner class Slot(val w: ReleaseWorkspace, val source: String, val control: TransferControl) {
+        private val proxy = launcher != null && priority == DownloadPriority.MIRROR
+        private val key = if (launcher == null) "publisher." else "update."
         val file = w.dir.resolve("${key}part")
-        private val url = launcher?.update?.url ?: Releases.assetUrl(release)
+        private lateinit var url: String
         private fun get(name: String) = w.state.getProperty(key + name)
         private fun set(name: String, value: String?) {
             if (value == null) w.state.remove(key + name) else w.state.setProperty(key + name, value)
@@ -152,14 +166,7 @@ internal class ReleaseTransfer(private val release: Release, destination: Path, 
                 val head = ByteBuffer.allocate(signature.length)
                 if (valid && lease.read(head) == head.capacity() && head.array().contentEquals(signature.toByteArray()))
                 {
-                    if (release.build?.adapter == VodkaAdapter) {
-                        val expected = Releases.vodkaDigest(release, proxy, control, open)
-                        if (fileDigest(file) != expected) {
-                            reset()
-                            throw IOException("VODKA ZIP 与同版 SHA256SUMS.txt 不符")
-                        }
-                    }
-                    return StagedArchive(this, lease, detail)
+                    return StagedArchive(file, lease, detail, this)
                 }
                 reset()
             } catch (t: Throwable) {
@@ -207,6 +214,11 @@ internal class ReleaseTransfer(private val release: Release, destination: Path, 
         }
 
         fun download(detail: String) {
+            url = when {
+                launcher == null -> Releases.assetUrl(release)
+                priority == DownloadPriority.CLOUD -> CloudReleaseSource(open).resolve(launcher.update, control)
+                else -> launcher.update.url
+            }
             val previous = retainedRanges()
             if (previous != null) {
                 if (receiveRanges(previous, detail, resume = true)) return

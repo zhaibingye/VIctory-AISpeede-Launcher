@@ -24,9 +24,9 @@ internal class DownloadController(
 
     fun sameEngineTask(release: Release?) = engineTask == (release to engineSelection)
 
-    fun startEngine(version: Release, priority: DownloadPriority, selection: Long, done: (Path) -> Unit): Boolean {
+    fun startEngine(version: Release, selection: Long, done: (Path) -> Unit): Boolean {
         require(version.build?.adapter == catalogue.adapter)
-        val job = Releases.transfer(version, engineRoot, priority)
+        val job = Releases.transfer(version, engineRoot)
         return downloads.start(DownloadKind.ENGINE, "安装 ${version.label}", engineRoot.toString(), job, done)
             .also { if (it) engineTask = version to selection }
     }
@@ -52,13 +52,15 @@ internal class DownloadController(
     }
 
     fun routeNotice(priority: DownloadPriority) =
-        "每轮按「${priority.describe()}」下载同一版本，最多 $RELEASE_ROUNDS 轮。\n不核对发布方的 SHA-256，请确认你信任下载来源。"
+        "通过${priority.label}下载完整包，失败后同源最多重试 3 次。切换下载源会清除旧进度。"
 
-    fun releaseDownloadNotice(version: Release, priority: DownloadPriority) =
-        if (version.build?.adapter == VodkaAdapter)
-            "${version.label}\n${priority.describe()}，核对同版 SHA-256。安装后检查兼容性，首次打开时自动补齐 D3D12 运行库。"
+    fun releaseDownloadNotice(version: Release): String {
+        val origin = if (version in catalogue.bundled) "从内置资源安装。" else "从转译器官方站点下载，最多重试 3 次。"
+        return if (version.build?.adapter == VodkaAdapter)
+            "${version.label}\n${origin}首次启动时自动补齐 D3D12。"
         else listOfNotNull(version.label, catalogue.larpSelection.description, larpIntelHint(version.build, version.tag),
-            routeNotice(priority)).joinToString("\n")
+            origin).joinToString("\n")
+    }
 
     fun gameDownloadNotice(limit: Int) =
         "将启用 BitTorrent：节点和 tracker 可见你的 IP，下载期间会上传，共用 $limit MiB/s 上传上限。安装后默认不做种。\n请仅获取和分享有权使用及分发的内容。"

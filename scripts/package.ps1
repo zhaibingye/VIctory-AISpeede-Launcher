@@ -53,6 +53,10 @@ try {
     $helpers = Get-LauncherHelpers
     New-LauncherImage -Jdk $JdkHome -Name $name -Destination $stage -InputDirectory $inputDir -Icon $launcherIcon -Version $version -Notice "$root/NOTICE.txt"
     $image = Join-Path $stage $name
+    $bundleDest = New-Item -ItemType Directory -Path "$image/app/bundles"
+    foreach ($file in (Get-LauncherBundles $root)) {
+        Copy-Item -LiteralPath "$root/build/offline-bundles/$file" -Destination $bundleDest
+    }
     $tools = New-Item -ItemType Directory -Path "$image/tools"
     # prepare-qbittorrent.ps1 stages only verified Enhanced Edition runtime files.
     Get-ChildItem -LiteralPath "$root/build/qbittorrent" | Copy-Item -Destination $tools -Recurse

@@ -57,6 +57,11 @@ internal class HostDialogs {
         return result
     }
 
+    fun offerKeys(adapter: TranslatorAdapter) = prompt(
+        "第一次启动前，可以先看看 $adapter 的键鼠操作和手柄按键。以后也能在启动页查看。", "查看按键教程？",
+        "查看按键教程", "跳过", false
+    )
+
     fun selectGpu(cards: List<HeapGpu>): HeapGpu? {
         var result: HeapGpu? = null
         val title = "选择用于计算 Shader Heap 的显卡"
@@ -140,4 +145,13 @@ internal class HostDialogs {
             }
         }
     }
+}
+
+/** Closing the dialog defers the choice. Viewing or skipping acknowledges it across upgrades. */
+internal fun firstLaunchGuide(library: Library, choose: () -> DialogChoice): DialogChoice {
+    val key = "guide.keys.offered"
+    if (library.get(key) == "true") return DialogChoice.ALTERNATIVE
+    val result = choose()
+    if (result != DialogChoice.CANCEL) library.set(key, "true")
+    return result
 }

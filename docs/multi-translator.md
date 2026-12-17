@@ -4,11 +4,11 @@
 
 ## 启动入口
 
-VIctory v2.3.0 可以管理两个转译器。选好游戏目录和档案后，只需安装其中一个。启动器沿用原来的游戏文件、下载位置和备份。上一次使用 LarpCity 的玩家保留原选择，其余玩家默认看到 VODKA。
+VIctory v3.0.0 可以管理两个转译器。选好游戏目录和档案后，只需安装其中一个。启动器沿用原来的游戏文件、下载位置和备份。上一次使用 LarpCity 的玩家保留原选择，其余玩家默认看到 VODKA。
 
-| 操作 | [VODKA](https://github.com/skuza-oss/vodka) | [LarpCity](https://github.com/larpcity/larp) |
+| 操作 | [VODKA](https://git.gtahub.st/skuza/vodka) | [LarpCity](https://git.larpcity.xyz/larpcity/larp) |
 | --- | --- | --- |
-| 下载 | 选择正式版 `vodka-win64.zip`，核对同版摘要 | 按显卡自动推荐 NVIDIA、AMD 或 Intel Arc 的 Windows FULL 包，可手选其他版本 |
+| 下载 | 选择正式版 `vodka-win64.zip`，优先使用内置副本 | 按显卡自动推荐 NVIDIA、AMD 或 Intel Arc 的 Windows FULL 包，可手选其他版本 |
 | 导入 | 完整解压，选择含两个 EXE 的目录或其中一个 EXE | 完整解压，选择 `Larp` 或 `bin/larp.exe` |
 | 启动 | 点「打开 VODKA」，按需设置，在官方界面点 Play | 选 XSS 或 XSX 入口，点「启动游戏」 |
 | 设置 | 官方默认跟随 Windows，可在官方界面更改语言。游戏中按 F10 | XSS 固定 Series S，XSX 优先使用菜单已保存的选择。游戏中按 F10 |
@@ -18,7 +18,7 @@ VIctory 确认 VODKA 主窗口或 LarpCity 游戏窗口就绪后自行退出。�
 
 ## 版本与组件
 
-- [VODKA v0.7.0](https://github.com/skuza-oss/vodka/releases/tag/v0.7.0) 是本次适配基线。没有实机验证版时请手选版本。「待验证」表示尚未完成游戏读写和退出测试。若新版本的格式不受支持，换回之前的版本或使用 LarpCity。
+- [VODKA v0.7.0](https://git.gtahub.st/skuza/vodka/releases/tag/v0.7.0) 是本次适配基线。没有实机验证版时请手选版本。「待验证」表示尚未完成游戏读写和退出测试。若新版本的格式不受支持，换回之前的版本或使用 LarpCity。
 - 外部导入会建立程序副本，原件留在原处。程序、配置和缓存按版本隔离。首次启动空缓存副本时，同一转译器可从最近的低版本独立复制着色器和管线缓存。LarpCity 只在相同显卡包间继承。清理后不会自动补回。优先在 VIctory 并排安装新版。如果官方原位更新导致文件变化，选择更新后的完整目录重新导入。
 - VODKA 缺少 D3D12 时自动补齐。缺少 WebView2 时先询问，得到同意后安装微软共享组件。手柄、超分和帧生成等组件可在[运行库](getting-started.md#vodka-运行库)勾选安装，具体功能需在官方界面开启。
 

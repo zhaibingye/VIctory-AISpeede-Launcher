@@ -75,7 +75,7 @@ class ReleaseTransferTest {
         checkInterrupted { job.run(control) {} }
         check(calls == 1 && closed)
         job.cancel(false) {}
-        val partial = Files.list(dest).use { it.findFirst().get() }.resolve("official.part")
+        val partial = Files.list(dest).use { it.findFirst().get() }.resolve("publisher.part")
         return job to Files.size(partial).also { check(it == 65_536L) }
     }
 
@@ -92,7 +92,7 @@ class ReleaseTransferTest {
                     "Content-Length" to (actual.size - start).toString())
                 if (partial) fields["Content-Range"] = "bytes ${if (mode == "wrong-offset") n - 1 else n}-${actual.lastIndex}/${actual.size}"
                 Reply(uri, if (partial) 206 else 200, ByteArrayInputStream(actual, start, actual.size - start), fields) { c ->
-                    check(uri.host == "github.com" && c.readTimeout in 1..5000)
+                    check(uri.host == "git.larpcity.xyz" && c.readTimeout in 1..30000)
                     check(c.getRequestProperty("If-Range") == if (ranged) "\"v1\"" else null)
                     calls += c.getRequestProperty("Range")
                 }
@@ -112,13 +112,26 @@ class ReleaseTransferTest {
         }
     }
 
+    @Test fun readOnlyBundleOutsideTheWorkspaceCanBeInstalledAndSurvivesCleanup() = fixture { dest, home ->
+        val original = Files.write(Files.createDirectories(dest.resolve("app/bundles")).resolve("larp-nvidia.zip"), archive)
+        val index = ReleaseIndex(home, dest, release, ReleaseWorkspaceKind.ENGINE)
+        index.locked {
+            val w = index.acquire()
+            val exe = releaseChannel(original, false).use {
+                extractRelease(w, original, engineDirectory(dest, release), noMeter, release.name, "内置资源", null, release)
+            }
+            index.purge()
+            check(Files.readAllBytes(exe).contentEquals(payload))
+            check(Files.readAllBytes(original).contentEquals(archive))
+        }
+    }
+
     @Test fun failedFullBodyConnectionDoesNotDiscardAnExistingPrefix() = fixture { dest, home ->
         val (_, retained) = pauseAtPrefix(dest, home)
         var official = 0
         val ranges = mutableListOf<String?>()
         val job = ReleaseTransfer(release, dest, home) { uri ->
-            if (uri.host == "gh-proxy.com") Reply(uri, 503, InputStream.nullInputStream(), emptyMap())
-            else if (++official == 1) {
+            if (++official == 1) {
                 object : Reply(uri, 200, InputStream.nullInputStream(), mapOf("ETag" to "\"v2\"", "Content-Length" to archive.size.toString()),
                     { ranges += it.getRequestProperty("Range") }) {
                     override fun getInputStream(): InputStream = throw IOException("response body did not open")
@@ -146,25 +159,26 @@ class ReleaseTransferTest {
         check(!versions.last().prerelease)
     }
 
-    @Test fun retryReadsAllPagesFromTheNewSourceInsteadOfMixingHistories() {
+    @Test fun retryReadsAllPagesFromTheSamePublisher() {
         fun release(tag: String, time: String) = """{"id":1,"draft":false,"prerelease":false,"tag_name":"$tag","published_at":"$time",
-            "assets":[{"name":"SHA256SUMS.txt","state":"uploaded"},{"name":"vodka-win64.zip","state":"uploaded"}]}"""
-        val first = (listOf(release("from-official", "2026-11-01T00:00:00Z")) + List(99) { """{"draft":true}""" })
+            "assets":[{"name":"vodka-win64.zip"}]}"""
+        val first = (listOf(release("from-official", "2026-11-01T00:00:00Z")) + List(19) { """{"draft":true}""" })
             .joinToString(",", "[", "]")
-        val second = "[${release("from-proxy", "2026-12-01T00:00:00Z")}]"
+        val second = "[${release("second-attempt", "2026-12-01T00:00:00Z")}]"
         val requested = mutableListOf<Pair<String, String>>()
         val selected = Releases.history(VodkaAdapter, {}) { uri ->
             val page = uri.query.substringAfter("&page=")
             requested += uri.host to page
-            when (uri.host to page) {
-                "api.github.com" to "1" -> Reply(uri, 200, first.byteInputStream(), emptyMap())
-                "api.github.com" to "2" -> Reply(uri, 503, InputStream.nullInputStream(), emptyMap())
-                "gh-proxy.com" to "1" -> Reply(uri, 200, second.byteInputStream(), emptyMap())
+            check(uri.host == "git.gtahub.st" && uri.path == "/api/v1/repos/skuza/vodka/releases")
+            when (requested.size) {
+                1 -> Reply(uri, 200, first.byteInputStream(), emptyMap())
+                2 -> Reply(uri, 503, InputStream.nullInputStream(), emptyMap())
+                3 -> Reply(uri, 200, second.byteInputStream(), emptyMap())
                 else -> error("Unexpected request: $uri")
             }
         }
-        check(selected.single().tag == "from-proxy")
-        check(requested == listOf("api.github.com" to "1", "api.github.com" to "2", "gh-proxy.com" to "1"))
+        check(selected.single().tag == "second-attempt")
+        check(requested.map { it.second } == listOf("1", "2", "1"))
     }
 
     @Test fun purgePreflightsForeignEntriesAndRefusesAStaleClaim() = fixture { dest, home ->
@@ -175,13 +189,13 @@ class ReleaseTransferTest {
         val work = Files.list(dest).use { it.findFirst().get() }
         val added = Files.writeString(work.resolve("user-note"), "keep")
         check(runCatching { next.cancel(true) {} }.exceptionOrNull() is IOException)
-        check(Files.isRegularFile(work.resolve("official.part")) && Files.readString(added) == "keep")
+        check(Files.isRegularFile(work.resolve("publisher.part")) && Files.readString(added) == "keep")
         Files.delete(added)
         val moved = Files.move(work, work.resolveSibling("saved")); Files.createDirectory(work)
-        Files.writeString(work.resolve("official.part"), "not ours")
+        Files.writeString(work.resolve("publisher.part"), "not ours")
         check(runCatching { next.cancel(true) {} }.exceptionOrNull() is IOException)
-        check(Files.readString(work.resolve("official.part")) == "not ours")
-        Files.delete(work.resolve("official.part")); Files.delete(work); Files.move(moved, work)
+        check(Files.readString(work.resolve("publisher.part")) == "not ours")
+        Files.delete(work.resolve("publisher.part")); Files.delete(work); Files.move(moved, work)
         next.cancel(true) {}; check(Files.notExists(work))
     }
 
@@ -215,25 +229,17 @@ class ReleaseTransferTest {
         }
     }
 
-    @Test fun vodkaDownloadsAndVerifiesMatchingChecksums() = fixture { dest, home ->
+    @Test fun vodkaUsesItsPublisherAndNeverRequestsChecksums() = fixture { dest, home ->
         val hits = mutableListOf<URI>()
         val data = vodkaArchive()
         val version = Release("future", false, VODKA_ZIP, EngineBuild(VodkaAdapter, "windows"))
-        var checksum = "0".repeat(64) + "  $VODKA_ZIP\n"
         val job = ReleaseTransfer(version, dest, home, priority = DownloadPriority.MIRROR) { uri ->
             hits += uri
-            val body = if (uri.path.endsWith("SHA256SUMS.txt")) checksum.toByteArray() else data
-            Reply(uri, 200, body.inputStream(), emptyMap())
+            Reply(uri, 200, data.inputStream(), emptyMap())
         }
-        assertFailsWith<IOException> { job.run(noMeter) {} }
-        check(!Files.exists(engineDirectory(dest, version)))
-        hits.clear()
-        checksum = "${releaseHash(data)}  $VODKA_ZIP\n"
         val exe = job.run(noMeter) {}
-        check(exe.fileName.toString() == VodkaAdapter.binary)
         VodkaPackage.verify(VodkaAdapter.inspect(exe), dest)
-        check(hits.all { it.host == "gh-proxy.com" })
-        check(hits.map { it.path.substringAfterLast('/') } == listOf(VODKA_ZIP, "SHA256SUMS.txt"))
+        check(hits.single().toString() == "https://git.gtahub.st/skuza/vodka/releases/download/future/$VODKA_ZIP")
     }
 
     @Test fun allFullVariantsHaveSeparateTargetsAndOnlyTheOfficialPackageIsAccepted() {
@@ -258,7 +264,7 @@ class ReleaseTransferTest {
             Reply(uri, 200, body.inputStream(), mapOf("ETag" to "\"one\"")) { check(it.getRequestProperty("Range") == null) }
         }
         check(Files.readAllBytes(job.run(noMeter) {}).contentEquals(payload))
-        check(hits == listOf("gh-proxy.com", "github.com"))
+        check(hits == List(2) { "git.larpcity.xyz" })
     }
 
     @Test fun brokenZipIsNotReusedWhenManuallyRetrying() = fixture { dest, home ->
@@ -272,7 +278,7 @@ class ReleaseTransferTest {
         check(requests == 2)
     }
 
-    @Test fun badResponseStopsAfterTwoCycles() = fixture { dest, home ->
+    @Test fun badResponseStopsAfterThreeRetries() = fixture { dest, home ->
         val hosts = mutableListOf<String>()
         val job = ReleaseTransfer(release, dest, home) { uri ->
             hosts += uri.host
@@ -281,7 +287,7 @@ class ReleaseTransferTest {
         val meters = mutableListOf<TransferMeter>()
         val control = TransferControl(meters::add)
         check(runCatching { job.run(control) {} }.exceptionOrNull() is IOException && !control.committed)
-        check(hosts == List(4) { if (it % 2 == 0) "github.com" else "gh-proxy.com" })
+        check(hosts == List(4) { "git.larpcity.xyz" })
         check(meters.filter { it.phase == "下载中" }.all { it.total == null && it.etaSeconds == null })
         job.cancel(true) {}
     }

@@ -36,6 +36,7 @@ scripts/public/checks/CheckLocalImport.java
 scripts/public/checks/test-offline.ps1
 scripts/public/msvc-redist.sha256
 scripts/public/package.ps1
+scripts/public/prepare-bundles.py
 scripts/public/runtime-files.txt
 scripts/public/support/Check-Path.ps1
 scripts/public/support/EE-Runtime.ps1
@@ -44,6 +45,7 @@ scripts/public/support/Launcher-Manifest.ps1
 settings.gradle
 src/main/kotlin/launcher/BackgroundTasks.kt
 src/main/kotlin/launcher/CacheInheritance.kt
+src/main/kotlin/launcher/CloudReleaseSource.kt
 src/main/kotlin/launcher/Community.kt
 src/main/kotlin/launcher/DataController.kt
 src/main/kotlin/launcher/DownloadCenter.kt
@@ -51,6 +53,7 @@ src/main/kotlin/launcher/DownloadController.kt
 src/main/kotlin/launcher/DownloadHttp.kt
 src/main/kotlin/launcher/DownloadRoutes.kt
 src/main/kotlin/launcher/EngineCache.kt
+src/main/kotlin/launcher/EngineComponents.kt
 src/main/kotlin/launcher/EngineController.kt
 src/main/kotlin/launcher/EngineHandoff.kt
 src/main/kotlin/launcher/EngineLibrary.kt
@@ -69,6 +72,7 @@ src/main/kotlin/launcher/Library.kt
 src/main/kotlin/launcher/LocalFiles.kt
 src/main/kotlin/launcher/Main.kt
 src/main/kotlin/launcher/NvidiaProfile.kt
+src/main/kotlin/launcher/OfflineBundles.kt
 src/main/kotlin/launcher/Pages.kt
 src/main/kotlin/launcher/PartTransfer.kt
 src/main/kotlin/launcher/PrivateQbit.kt
@@ -106,9 +110,9 @@ src/main/kotlin/launcher/UpdateController.kt
 src/main/kotlin/launcher/Views.kt
 src/main/kotlin/launcher/Vodka.kt
 src/main/kotlin/launcher/VodkaPackage.kt
-src/main/kotlin/launcher/VodkaRuntime.kt
 src/main/kotlin/launcher/WebViewRuntime.kt
 src/main/resources/apply-update.ps1
+src/main/resources/bundles.txt
 src/main/resources/community/qq-group.png
 src/main/resources/donate/wx.png
 src/main/resources/donate/zfb.jpg

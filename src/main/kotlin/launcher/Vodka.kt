@@ -17,7 +17,7 @@ import org.xml.sax.InputSource
 internal const val VODKA_CORE = "vodka.exe"
 internal const val VODKA_ZIP = "vodka-win64.zip"
 
-internal object VodkaAdapter : TranslatorAdapter("vodka", "VODKA", "skuza-oss/vodka",
+internal object VodkaAdapter : TranslatorAdapter("vodka", "VODKA", "git.gtahub.st/skuza/vodka",
     EngineLayout(Path.of("app"), Path.of("vodka-launcher.exe"))) {
     override fun importPath(selected: Path) = when {
         Files.isDirectory(selected) -> selected.resolve(binary)

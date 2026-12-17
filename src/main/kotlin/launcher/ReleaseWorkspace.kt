@@ -63,6 +63,27 @@ internal fun releaseChannel(path: Path, write: Boolean, create: Boolean = false)
  * A new handler explicitly claims a generation. A stale paused handler cannot purge that claim. */
 internal class ReleaseIndex(private val home: Path, private val root: Path, release: Release,
                             private val kind: ReleaseWorkspaceKind) {
+    companion object {
+        /** Covers "cancel and keep" and restarts with no live DownloadCenter row. Never infer
+         * ownership from a directory prefix. Match the current root and version before purging. */
+        fun clearLauncherProgress(home: Path, root: Path) {
+            if (Files.notExists(home, NOFOLLOW_LINKS)) return
+            releaseDirs(home)
+            for (record in Files.newDirectoryStream(home, "*.properties").use { it.toList() }) {
+                val attrs = releaseAttrs(record)
+                if (!attrs.isRegularFile || attrs.size() > 32768) continue
+                val state = Properties().apply { Files.newInputStream(record, READ, NOFOLLOW_LINKS).use { load(it) } }
+                val version = state.getProperty("launcher.version")?.let(LauncherVersion::parse) ?: continue
+                val index = ReleaseIndex(home, root, LauncherUpdates.Candidate(version).release, ReleaseWorkspaceKind.LAUNCHER)
+                if (record != index.record) continue
+                index.locked {
+                    index.claim = state.getProperty("claim") ?: throw IOException("缺少更新任务标识。")
+                    index.purge()
+                }
+            }
+        }
+    }
+
     private val pathKey = if (windows) root.toString().lowercase(Locale.ROOT) else root.toString()
     private val key = releaseHash("$pathKey\u0000${release.tag}\u0000${release.name}".toByteArray(UTF_8))
     private val record = home.resolve("$key.properties")

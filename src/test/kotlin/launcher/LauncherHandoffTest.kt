@@ -285,4 +285,35 @@ class LauncherHandoffTest {
             assertEquals(2, attempts.get()); assertTrue(edt { center.rows.none { it.kind == DownloadKind.ENGINE } })
         } finally { releaseCleanup.countDown(); external.countDown(); edt { center.dispose() } }
     }
+
+    @Test fun sourceSwitchJoinsTheWorkerAndPurgesBeforeAcceptingAnotherDownload() {
+        val started = CountDownLatch(1)
+        val finished = CountDownLatch(1)
+        val events = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val center = edt { DownloadCenter({}) }
+        val job = object : ManagedTransfer {
+            override fun run(control: TransferControl, log: (String) -> Unit): Path {
+                started.countDown()
+                try { while (true) { control.checkpoint(); Thread.sleep(1) } }
+                finally { events += "closed" }
+            }
+            override fun cancel(purge: Boolean, log: (String) -> Unit) {
+                check(purge)
+                events += "purged"
+            }
+        }
+        try {
+            edt { assertTrue(center.start(DownloadKind.LAUNCHER, "v3", "folder", job) { error("cancelled") }) }
+            started.waitFor()
+            edt {
+                assertTrue(center.purgeLauncherForSwitch { failure ->
+                    events += if (failure == null && !center.occupied(DownloadKind.LAUNCHER)) "ready" else "failed"
+                    finished.countDown()
+                })
+                assertFalse(center.purgeLauncherForSwitch { error("double switch") })
+            }
+            finished.waitFor()
+            assertEquals(listOf("closed", "purged", "ready"), events.toList())
+        } finally { edt { center.dispose() } }
+    }
 }

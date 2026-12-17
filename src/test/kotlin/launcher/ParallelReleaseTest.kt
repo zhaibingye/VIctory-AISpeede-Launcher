@@ -115,7 +115,7 @@ class ParallelReleaseTest {
         val meters = mutableListOf<TransferMeter>()
         val exe = engineJob(server).run(TransferControl(meters::add)) {}
         assertContentEquals(payload, Files.readAllBytes(exe))
-        checkEightRanges(server, engineArchive.size, "github.com")
+        checkEightRanges(server, engineArchive.size, "git.larpcity.xyz")
         assertTrue(meters.any { it.phase == "下载中" && "8 线程" in it.detail && it.done == it.total })
     }
 
@@ -132,7 +132,7 @@ class ParallelReleaseTest {
         val job = LauncherUpdateImage(update).transfer(root.resolve("portable"), root.resolve("state"),
             priority = DownloadPriority.MIRROR, open = server::open)
         assertContentEquals(payload, Files.readAllBytes(job.run(TransferControl({})) {}))
-        checkEightRanges(server, image.size, "gh-proxy.com")
+        checkEightRanges(server, image.size, "edgeone.gh-proxy.org")
     }
 
     @Test fun pausedParallelTransferRetainsProvenRangesEvenAtFullFileSize() {
@@ -154,7 +154,7 @@ class ParallelReleaseTest {
         assertEquals(0, server.activeBodies.get())
         val workspace = Files.list(root.resolve("dest")).use { it.findFirst().orElseThrow() }
         // Positions at the end of a sparse file do not imply complete lower intervals.
-        assertEquals(engineArchive.size.toLong(), Files.size(workspace.resolve("official.part")))
+        assertEquals(engineArchive.size.toLong(), Files.size(workspace.resolve("publisher.part")))
         resumed.set(true)
         assertContentEquals(payload, Files.readAllBytes(job.run(TransferControl({})) {}))
         assertEquals(1, server.requests.count { it.range?.last == engineArchive.lastIndex })
@@ -174,13 +174,8 @@ class ParallelReleaseTest {
         }
     }
 
-    @Test fun defaultPriorityUsesTheZoneNotJustAnEightHourOffset() {
-        assertEquals(DownloadPriority.MIRROR, DownloadPriority.AUTO.resolved("Asia/Shanghai"))
-        assertEquals(DownloadPriority.MIRROR, DownloadPriority.AUTO.resolved("China Standard Time"))
-        for (zone in listOf("UTC", "Asia/Singapore", "Etc/GMT-8", "America/Los_Angeles")) {
-            assertEquals(DownloadPriority.GITHUB, DownloadPriority.AUTO.resolved(zone))
-        }
-        assertEquals(DownloadPriority.GITHUB, DownloadPriority.GITHUB.resolved("Asia/Shanghai"))
-        assertEquals(DownloadPriority.MIRROR, DownloadPriority.MIRROR.resolved("UTC"))
+    @Test fun defaultIsEdgeOneAndOnlyExplicitChoicesOverrideIt() {
+        for (key in listOf("", "auto", "mirror", "unknown")) assertEquals(DownloadPriority.MIRROR, DownloadPriority.from(key))
+        for (choice in DownloadPriority.entries) assertEquals(choice, DownloadPriority.from(choice.key))
     }
 }

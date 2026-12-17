@@ -15,7 +15,7 @@ internal object EngineHandoff {
         val plan = GameLock.use(dataDir) {
             val selected = planLaunch(p.adapter, p.exe, p.game, p.entry, confirmChange = confirm)
             if (p.adapter == VodkaAdapter) {
-                check(VodkaRuntime.D3D12.status(selected.engine.folder) == RuntimeStatus.INSTALLED) {
+                check(EngineComponent.D3D12.status(selected.engine.folder) == RuntimeStatus.INSTALLED) {
                     "D3D12 运行库缺失或不完整，请重新检查。"
                 }
             }

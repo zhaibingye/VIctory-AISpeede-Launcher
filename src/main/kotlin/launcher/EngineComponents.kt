@@ -3,13 +3,11 @@ package launcher
 
 import java.io.IOException
 import java.io.InputStream
-import java.net.URI
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption.CREATE_NEW
 import java.util.zip.ZipFile
-import javax.net.ssl.HttpsURLConnection
 
 internal data class RuntimeMember(val path: String, val url: String, val source: String) {
     // A CDN can return an HTML error with HTTP 200. This is a format check, not proof of origin.
@@ -25,7 +23,7 @@ internal data class RuntimeMember(val path: String, val url: String, val source:
 
 internal enum class RuntimeStatus(val label: String) { MISSING("未安装"), INSTALLED("已安装"), REPAIR("需要修复") }
 
-internal enum class VodkaRuntime(val group: String, val title: String) {
+internal enum class EngineComponent(val group: String, val title: String) {
     D3D12("必需", "D3D12 Agility SDK"),
     SDL3("手柄输入", "SDL3"),
     DLSS("超分与光线重建", "NVIDIA DLSS"),
@@ -34,7 +32,11 @@ internal enum class VodkaRuntime(val group: String, val title: String) {
     XeSS("超分与帧生成", "Intel XeSS"),
     Streamline("帧生成与低延迟", "NVIDIA Streamline"),
     MFG("帧生成与低延迟", "Universal MFG-Unlocker"),
-    DLSSINT8("DLSS 加速", "DLSS INT8 Accelerator");
+    DLSSINT8("DLSS 加速", "DLSS INT8 Accelerator"),
+    FrameWarp("帧生成与低延迟", "NVIDIA Reflex 2 Frame Warp"),
+    NR("实验性神经渲染", "DLSS 5 NR · RTX 50"),
+    NRCompat("实验性神经渲染", "DLSS 5 NR · RTX 20/30/40（未签名）"),
+    OptiScaler("超分与帧生成", "OptiScaler · DXGI");
 
     val version get() = catalog.getValue(name).first()[1]
     val members by lazy {
@@ -44,12 +46,21 @@ internal enum class VodkaRuntime(val group: String, val title: String) {
             RuntimeMember(row[2], row[3], row[4])
         }
     }
-    // Only compare against the embedded list. Never use download locations from a player's package.
+    // Never use download locations supplied by an imported package.
     fun compatible(script: String) = script.contains(version) && members.all {
         script.contains(it.path.substringAfter('/'), true)
     }
 
-    fun status(folder: Path): RuntimeStatus {
+    fun files(adapter: TranslatorAdapter): List<RuntimeMember> {
+        require(this in forAdapter(adapter))
+        return members.map { item ->
+            val path = if (adapter == LarpAdapter && this != MFG) "bin/${item.path}" else item.path
+            item.copy(path = path, source = "$name/${item.path}")
+        }
+    }
+
+    fun status(folder: Path, adapter: TranslatorAdapter = VodkaAdapter): RuntimeStatus {
+        val members = files(adapter)
         // The GUI may have installed fewer supplementary license files than the PowerShell package.
         val required = members.filter { it.path.endsWith(".dll") }
         return when {
@@ -59,8 +70,15 @@ internal enum class VodkaRuntime(val group: String, val title: String) {
         }
     }
     companion object {
+        val vodka = entries.filter { it != OptiScaler }
+        // The official 0.7.0 script predates the GUI-only components. Its original nine
+        // requirements still apply to previously installed builds.
+        val baseline = vodka.filterNot { it in setOf(FrameWarp, NR, NRCompat) }
+        private val larp = listOf(SDL3, Streamline, MFG, OptiScaler)
+        fun forAdapter(adapter: TranslatorAdapter) = if (adapter == LarpAdapter) larp else vodka
+
         private val catalog by lazy {
-            checkNotNull(VodkaRuntime::class.java.getResourceAsStream("/vodka-runtimes.txt"))
+            checkNotNull(EngineComponent::class.java.getResourceAsStream("/vodka-runtimes.txt"))
                 .bufferedReader().useLines { lines ->
                     lines.filterNot { it.startsWith('#') || it.isBlank() }.map { it.split('|') }.groupBy { it[0] }
                 }
@@ -68,7 +86,6 @@ internal enum class VodkaRuntime(val group: String, val title: String) {
     }
 }
 
-private const val MAX_PACKAGE = 2L shl 30
 private const val MAX_MEMBER = 512L shl 20
 
 internal fun saveRuntimeFile(input: InputStream, file: Path, limit: Long, control: TransferControl,
@@ -140,22 +157,28 @@ internal fun publishRuntime(folder: Path, stage: Path, items: List<RuntimeMember
 }
 
 internal class RuntimeTransfer(
-    private val engine: LocalEngine, private val components: List<VodkaRuntime>, private val priority: DownloadPriority,
+    private val engine: LocalEngine, private val components: List<EngineComponent>,
     private val root: Path = engineRoot, private val data: Path = dataDir,
-    private val open: (URI) -> HttpsURLConnection = DownloadHttp::connect
+    private val bundle: Path = OfflineBundles.components
 ) : ManagedTransfer {
     override val keepsPartialProgress = false
     override fun cancel(purge: Boolean, log: (String) -> Unit) = Unit
 
+    private val adapter = engine.build.adapter
+    private fun verify() {
+        require(engine.managedBy(root) && adapter.inspect(engine.exe).build == engine.build) { "请选择受管的转译器版本。" }
+        if (adapter == VodkaAdapter) VodkaPackage.verify(engine, root)
+    }
+
     override fun run(control: TransferControl, log: (String) -> Unit): Path {
         val folder = engine.folder
-        require(components.isNotEmpty())
-        GameLock.use(data) { VodkaPackage.verify(engine, root) }
+        require(components.isNotEmpty() && components.all { it in EngineComponent.forAdapter(adapter) })
+        GameLock.use(data) { verify() }
         val temp = Files.createTempDirectory(folder.parent, ".runtime-")
-        val staged = linkedMapOf<VodkaRuntime, Path>()
+        val staged = linkedMapOf<EngineComponent, Path>()
         val failed = mutableListOf<String>()
         val preserve = mutableListOf<Path>()
-        fun attempt(component: VodkaRuntime, action: () -> Unit) {
+        fun attempt(component: EngineComponent, action: () -> Unit) {
             control.checkpoint()
             try { action() }
             catch (e: TransferInterrupted) { throw e }
@@ -169,16 +192,20 @@ internal class RuntimeTransfer(
         try {
             for (component in components.distinct()) attempt(component) {
                 // On retry, leave components that were installed successfully alone.
-                if (component.status(folder) == RuntimeStatus.INSTALLED) return@attempt
+                if (component.status(folder, adapter) == RuntimeStatus.INSTALLED) return@attempt
                 val stage = Files.createDirectory(temp.resolve(component.name))
-                fetchComponent(component, stage, temp, control, log)
+                control.report(TransferMeter(component.title, "正在解压内置组件"))
+                extractRuntimeArchive(LocalFiles.file(bundle), component.files(adapter), stage, control)
                 staged[component] = stage
             }
             if (staged.isNotEmpty()) GameLock.use(data) {
-                VodkaPackage.verify(engine, root)
+                verify()
                 for ((component, stage) in staged) attempt(component) {
                     try {
-                        publishRuntime(folder, stage, component.members, control)
+                        val files = component.files(adapter).filterNot {
+                            it.path.endsWith(".ini") && Files.exists(folder.resolve(it.path), NOFOLLOW_LINKS)
+                        }
+                        publishRuntime(folder, stage, files, control)
                         control.report(TransferMeter(component.title, "已安装"))
                     } catch (e: Exception) {
                         // Never discard the originals if rollback itself was interrupted.
@@ -197,33 +224,6 @@ internal class RuntimeTransfer(
             if (preserve.isEmpty()) runCatching { removePrivateTree(temp) }
                 .onFailure { log("保留运行库暂存：$temp · ${it.message}") }
             else log("保留未能恢复的原件：$preserve")
-        }
-    }
-
-    private fun fetchComponent(component: VodkaRuntime, stage: Path, temp: Path, control: TransferControl, log: (String) -> Unit) {
-        for ((url, files) in component.members.groupBy { it.url }) {
-            val first = files.first()
-            val archive = first.source.isNotEmpty()
-            val target = if (archive) temp.resolve("${component.name}.zip") else stage.resolve(first.path)
-            LocalFiles.directories(target.parent)
-            val name = component.title
-            fun fetch(proxy: Boolean, detail: String) {
-                control.checkpoint()
-                if (Files.exists(target, NOFOLLOW_LINKS)) Files.delete(LocalFiles.file(target))
-                DownloadHttp.exchange(url, proxy, HttpContent.VODKA_COMPONENT, control, emptyMap(), open) { c, status ->
-                    releaseCheck(status == 200) { "$detail HTTP $status" }
-                    val length = c.contentLengthLong
-                    val meter = ReleaseMeter(control, name, "下载运行库", 0, length.takeIf { it > 0 }, detail)
-                    c.inputStream.use { saveRuntimeFile(it, target, if (archive) MAX_PACKAGE else MAX_MEMBER, control, meter, length) }
-                }
-                control.checkpoint()
-                if (archive) extractRuntimeArchive(target, files, stage, control)
-                else releaseCheck(first.presentAt(stage)) { "运行库文件缺失或格式错误：${first.path}" }
-            }
-            if (URI(url).host == "github.com") {
-                Releases.cycleSources(name, priority, log, control) { route, detail -> fetch(route.proxy, detail) }
-            } else fetch(false, "Microsoft NuGet")
-            control.report(TransferMeter(name, "准备安装"))
         }
     }
 }

@@ -20,7 +20,6 @@ class LaunchFlowTest {
     private val releases = LarpAdapter.variants.map { variant ->
         Release("v1.3.1", false, LarpAdapter.asset("v1.3.1", variant), EngineBuild(LarpAdapter, variant))
     }
-    private val priority = DownloadPriority.GITHUB
 
     @Test fun staleReleaseAndLocalScansCannotOverwriteNewerDataEvenAfterSwitchingBack() {
         val q = Queue()
@@ -28,15 +27,15 @@ class LaunchFlowTest {
         var probes = 0
         val controller = EngineController(LarpAdapter, q, {}, { notify++ },
             probe = { probes++; LarpGpu("AMD", "Radeon") },
-            history = { adapter, _ -> if (adapter == LarpAdapter) releases.map { it.copy() } else emptyList() },
+            history = { adapter -> if (adapter == LarpAdapter) releases.map { it.copy() } else emptyList() },
             installed = { emptyList() })
-        controller.discover(priority)
+        controller.discover(online = true)
         controller.scan()
         controller.switchTo(VodkaAdapter)
-        controller.discover(priority)
+        controller.discover(online = true)
         controller.switchTo(LarpAdapter)
         controller.scan()
-        controller.discover(priority)
+        controller.discover(online = true)
         q.next(5)
         controller.select(controller.versions.last())
         q.next(4)
@@ -48,7 +47,7 @@ class LaunchFlowTest {
         assertEquals(2, notify)
         q.next()
         assertSame(chosen, controller.release)
-        controller.discover(priority)
+        controller.discover(online = true)
         q.next()
         assertEquals(1, probes)
         assertEquals(chosen, controller.release)
@@ -59,13 +58,13 @@ class LaunchFlowTest {
         val q = Queue()
         val local = LocalEngine(target.resolve("bin/larp.exe"), requireNotNull(releases[1].build), target, "v1.3.1")
         val c = EngineController(VodkaAdapter, q, {}, {}, { LarpGpu("AMD", "Radeon") },
-            { _, _ -> throw java.io.IOException("offline") }, { listOf(local) })
-        c.discover(priority)
+            { throw java.io.IOException("offline") }, { listOf(local) })
+        c.discover(online = true)
         assertEquals(1, q.events.size)
         q.next()
         assertNull(c.larpSelection.gpu)
         c.switchTo(LarpAdapter)
-        c.discover(priority)
+        c.discover(online = true)
         c.scan()
         q.next(2)
         assertTrue(c.matching)
@@ -149,14 +148,14 @@ class LaunchFlowTest {
     @Test fun staleChoiceIsIgnoredButClickingTheSuggestedReleasePinsIt() {
         val q = Queue()
         var feed = releases
-        val c = EngineController(LarpAdapter, q, {}, {}, { LarpGpu("AMD", "Radeon") }, { _, _ -> feed })
-        c.discover(priority)
+        val c = EngineController(LarpAdapter, q, {}, {}, { LarpGpu("AMD", "Radeon") }, { feed })
+        c.discover(online = true)
         repeat(2) { q.next() }
         val picked = assertNotNull(c.release)
         assertFalse(c.select(picked))
         val newer = picked.copy(tag = "v1.4.0", name = LarpAdapter.asset("v1.4.0", "AMD"))
         feed = listOf(newer) + releases.map { it.copy() }
-        c.discover(priority)
+        c.discover(online = true)
         q.next()
         assertEquals(picked, c.release)
         assertFalse(c.select(releases.first()))
@@ -170,7 +169,7 @@ class LaunchFlowTest {
         val transfers = DownloadController(DownloadCenter({}), c, Library(Files.createFile(dir.resolve("app.properties"))))
         val local = fakeLarp(dir.resolve("Larp"))
         val both = setOf(DownloadKind.ENGINE, DownloadKind.GAME)
-        val request = LaunchRequest(dir, setOf(DownloadKind.GAME), both, LarpAdapter, local, null, null, priority, 4)
+        val request = LaunchRequest(dir, setOf(DownloadKind.GAME), both, LarpAdapter, local, null, null, 4)
         assertTrue(request.offerSelectionOnly)
         val text = request.message(transfers)
         assertContains(text, "选用本地转译器")

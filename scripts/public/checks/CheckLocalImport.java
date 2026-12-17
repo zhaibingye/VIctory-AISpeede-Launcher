@@ -2,7 +2,15 @@
 import java.nio.file.*;
 import java.util.List;
 import kotlin.Unit;
+import launcher.DownloadPriority;
+import launcher.EngineComponent;
 import launcher.LarpAdapter;
+import launcher.OfflineBundles;
+import launcher.ReleaseTransfer;
+import launcher.RuntimeStatus;
+import launcher.RuntimeTransfer;
+import launcher.TransferControl;
+import launcher.VodkaAdapter;
 import launcher.EngineLibraryKt;
 import launcher.LauncherUpdates;
 import launcher.Library;
@@ -65,6 +73,40 @@ class CheckLocalImport {
         lib.set("translator", "vodka");
         if (!new Library().getEngine().equals(vodka))
             throw new AssertionError("Lost selection");
+        checkBundles(local);
         System.out.println("OK: packaged runtime accepted, missing Qt plugin rejected, local import independent of P2P.");
+    }
+
+    private static TransferControl control() {
+        return new TransferControl(meter -> Unit.INSTANCE, () -> Unit.INSTANCE);
+    }
+
+    private static void checkBundles(Path local) throws Exception {
+        Path root = local.resolve("engines");
+        Path data = local.resolve("LauncherData");
+        var bundles = OfflineBundles.INSTANCE;
+        if (!Files.isRegularFile(bundles.getWebView())) throw new AssertionError("Missing WebView2 installer");
+        for (var adapter : List.of(VodkaAdapter.INSTANCE, LarpAdapter.INSTANCE)) {
+            var releases = bundles.available(adapter);
+            if (releases.size() != adapter.getVariants().size()) throw new AssertionError("Missing variants for " + adapter);
+            for (var release : releases) {
+                var job = new ReleaseTransfer(release, root, data.resolve("tmp"), null, DownloadPriority.MIRROR,
+                    uri -> { throw new AssertionError("Offline installation tried to connect to " + uri.getHost()); });
+                var engine = adapter.inspect(job.run(control(), log -> Unit.INSTANCE));
+                var components = EngineComponent.Companion.forAdapter(adapter);
+                var runtime = new RuntimeTransfer(engine, components, root, data, bundles.getComponents());
+                Path settings = engine.getFolder().resolve("bin/OptiScaler.ini");
+                if (adapter == LarpAdapter.INSTANCE) Files.writeString(settings, "custom");
+                runtime.run(control(), log -> Unit.INSTANCE);
+                for (var component : components) {
+                    if (component.status(engine.getFolder(), adapter) != RuntimeStatus.INSTALLED)
+                        throw new AssertionError("Missing component " + component);
+                }
+                runtime.run(control(), log -> Unit.INSTANCE);
+                if (adapter == LarpAdapter.INSTANCE && !Files.readString(settings).equals("custom"))
+                    throw new AssertionError("Overwrote settings");
+                System.out.println("PASS: " + release.getName() + " and " + components.size() + " components");
+            }
+        }
     }
 }

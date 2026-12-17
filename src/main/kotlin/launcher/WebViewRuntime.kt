@@ -7,7 +7,6 @@ import java.util.concurrent.TimeUnit
 
 /** Evergreen is a Windows shared runtime. Check it separately from the app-local Agility SDK. */
 internal object WebViewRuntime {
-    const val BOOTSTRAPPER = "https://go.microsoft.com/fwlink/p/?LinkId=2124703"
     const val DOWNLOAD = "https://developer.microsoft.com/microsoft-edge/webview2/"
     private val system get() = Path.of(System.getenv("SystemRoot"), "System32")
     private const val client = "Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
@@ -49,11 +48,10 @@ internal object WebViewRuntime {
             val temp = Files.createTempDirectory(LocalFiles.directories(dataDir.resolve("Temp")), "webview-")
             val installer = temp.resolve("MicrosoftEdgeWebview2Setup.exe")
             try {
-                DownloadHttp.exchange(BOOTSTRAPPER, false, HttpContent.WEBVIEW_INSTALLER, control, emptyMap(), DownloadHttp::connect) { c, status ->
-                    releaseCheck(status == 200) { "WebView2 下载失败 HTTP $status" }
-                    val meter = ReleaseMeter(control, "WebView2", "下载微软安装程序", 0,
-                        c.contentLengthLong.takeIf { it > 0 }, "Microsoft")
-                    c.inputStream.use { saveRuntimeFile(it, installer, 16L shl 20, control, meter) }
+                val offline = LocalFiles.file(OfflineBundles.webView)
+                control.report(TransferMeter("WebView2", "准备内置微软离线安装包"))
+                Files.newInputStream(offline).use {
+                    saveRuntimeFile(it, installer, 512L shl 20, control, expectedSize = Files.size(offline))
                 }
                 releaseChannel(LocalFiles.file(installer), false).use {
                     val check = """${'$'}s = Get-AuthenticodeSignature -LiteralPath ${'$'}env:VI_WEBVIEW_FILE

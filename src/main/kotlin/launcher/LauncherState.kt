@@ -75,12 +75,14 @@ internal class LauncherState(val lib: Library, val dialogs: HostDialogs, val onE
     var downloadPriority by mutableStateOf(DownloadPriority.from(lib.get(DOWNLOAD_PRIORITY)))
         private set
     val versions get() = catalogue.versions
+    val bundled get() = catalogue.bundled
     val larpSelection get() = catalogue.larpSelection
     val release get() = catalogue.release
     val releaseMessage get() = catalogue.releaseMessage
     val releaseLookupFailed get() = catalogue.releaseLookupFailed
     private val updates = UpdateController(this, downloads, ::log)
     val launcherUpdate get() = updates.status
+    val switchingSource get() = updates.switching
     val canCheckLauncherUpdate get() = updates.canCheck
     val canInstallLauncherUpdate get() = updates.canInstall
 
@@ -129,7 +131,7 @@ internal class LauncherState(val lib: Library, val dialogs: HostDialogs, val onE
         if (!started) {
             started = true
             gate.startup(::downloaderSweepFailed)
-            discover(); refreshEngines(); refreshData()
+            catalogue.discover(); refreshEngines(); refreshData()
         }
     }
     private val sweepNotice = "正在核查独立 qBittorrent。核查结束后请重试。"
@@ -304,7 +306,7 @@ internal class LauncherState(val lib: Library, val dialogs: HostDialogs, val onE
         catalogue.switchTo(type)
         guides.follow(type)
         refreshPaths()
-        discover()
+        catalogue.discover()
         status = "已切换到 ${adapter.title}。"
     }
 
@@ -368,23 +370,37 @@ internal class LauncherState(val lib: Library, val dialogs: HostDialogs, val onE
 
     fun setDownloadPriority(choice: Choice) = command {
         if (choice !in downloadPriorityOption.choices) return@command
-        lib.set(DOWNLOAD_PRIORITY, choice.value)
-        downloadPriority = DownloadPriority.from(choice.value)
+        val next = DownloadPriority.from(choice.value)
+        if (next == downloadPriority || updates.switching) return@command
+        val accepted = updates.switchSource { result, restart ->
+            result.onFailure { reportFailure("旧线路清理未完成，未切换下载源", it) }.onSuccess {
+                lib.set(DOWNLOAD_PRIORITY, next.key)
+                downloadPriority = next
+                status = "启动器下载源已切换为${next.label}。"
+                val offer = launcherUpdate as? LauncherUpdateStatus.Available
+                if (restart && offer != null && interactive && canInstallLauncherUpdate) startUpdate(offer)
+            }
+        }
+        if (!accepted) status = "正在完成更新或清理，暂时无法切换下载源。"
     }
 
-    fun discover() = command { catalogue.discover(downloadPriority.resolved()) }
+    fun discover() = command { catalogue.discover(online = true) }
 
-    fun checkLauncherUpdate() = command { updates.check(downloadPriority.resolved()) }
+    fun checkLauncherUpdate() = command { updates.check() }
 
     fun installLauncherUpdate() = command {
         val offer = launcherUpdate as? LauncherUpdateStatus.Available ?: return@command
         if (!canInstallLauncherUpdate) return@command
         val update = offer.candidate
         val target = offer.target
-        val priority = downloadPriority.resolved()
+        val priority = downloadPriority
         if (!dialogs.confirm("下载启动器 v${update.version}？\n\n${transfers.routeNotice(priority)}\n下载完成后再次确认，才会在当前目录覆盖更新：\n$target", "下载启动器更新")) return@command
-        if (!interactive) return@command
-        if (updates.install(offer, priority) { ready ->
+        if (!interactive || priority != downloadPriority) return@command
+        startUpdate(offer)
+    }
+
+    private fun startUpdate(offer: LauncherUpdateStatus.Available) {
+        if (updates.install(offer, downloadPriority) { ready ->
             status = ready.message
             EventQueue.invokeLater { if (preparation == null) applyLauncherUpdate() }
         }) showDownloadCenter()
@@ -401,24 +417,23 @@ internal class LauncherState(val lib: Library, val dialogs: HostDialogs, val onE
     }
 
     fun openReleasePage(launcher: Boolean) = command {
-        val repo = if (launcher) LAUNCHER_REPOSITORY else "https://github.com/${adapter.repo}"
+        val repo = if (launcher) LAUNCHER_REPOSITORY else adapter.site
         Desktop.getDesktop().browse(URI("$repo/releases"))
     }
 
     fun installEngine() = command {
         val version = release ?: return@command
         val dest = engineRoot; val selection = transfers.engineSelection
-        val priority = downloadPriority.resolved()
         if (downloads.occupied(DownloadKind.ENGINE) || !dialogs.confirm(
-            "下载并安装 ${version.name}？\n安装父目录：$dest\n不同版本分开保存，不改写旧版。\n\n" +
-            transfers.releaseDownloadNotice(version, priority),
+            "安装 ${version.name}？\n安装父目录：$dest\n不同版本分开保存，不改写旧版。\n\n" +
+            transfers.releaseDownloadNotice(version),
             "确认转译器下载")) return@command
         if (!interactive || version !== release || selection != transfers.engineSelection) return@command
-        if (startEngineDownload(version, priority, selection)) showDownloadCenter()
+        if (startEngineDownload(version, selection)) showDownloadCenter()
     }
 
-    private fun startEngineDownload(version: Release, priority: DownloadPriority, selection: Long = transfers.engineSelection): Boolean {
-        return transfers.startEngine(version, priority, selection) { exe ->
+    private fun startEngineDownload(version: Release, selection: Long = transfers.engineSelection): Boolean {
+        return transfers.startEngine(version, selection) { exe ->
             log("转译器已安装：$exe")
             if (interactive) {
                 status = "${version.label} 已安装。"
@@ -579,6 +594,16 @@ internal class LauncherState(val lib: Library, val dialogs: HostDialogs, val onE
 
     fun launch() = command {
         if (!canLaunch) return@command
+        when (firstLaunchGuide(lib) { dialogs.offerKeys(adapter) }) {
+            DialogChoice.ACCEPT -> {
+                guides.follow(adapter)
+                page = Section.HOME
+                launchTab = LaunchTab.KEYS
+                return@command
+            }
+            DialogChoice.CANCEL -> return@command
+            DialogChoice.ALTERNATIVE -> if (!interactive || !canLaunch) return@command
+        }
         val files = launchFiles()
         if (files.engine == null) {
             check(!downloads.occupied(DownloadKind.ENGINE) || transfers.sameEngineTask(release)) {
@@ -622,23 +647,26 @@ internal class LauncherState(val lib: Library, val dialogs: HostDialogs, val onE
         }
     }
 
-    fun refreshRuntimes() = command { runtimes.refresh(engine?.takeIf { adapter == VodkaAdapter }) }
+    fun refreshRuntimes() = command { runtimes.refresh(engine, adapter) }
 
-    fun installRuntimes(selected: List<VodkaRuntime>) = command {
+    fun installRuntimes(selected: List<EngineComponent>) = command {
         val exe = engine ?: return@command
-        if (adapter != VodkaAdapter || selected.isEmpty() || downloads.occupied(DownloadKind.RUNTIME)) return@command
-        val local = VodkaAdapter.inspect(exe)
+        if (selected.isEmpty() || downloads.occupied(DownloadKind.RUNTIME)) return@command
+        val local = adapter.inspect(exe)
         val names = selected.joinToString("、") { it.title }
-        if (!dialogs.confirm("将下载以下组件，补齐缺失文件或修复安装。\n$names\n${local.folder}\n不会更改画面偏好。",
-                "安装 VODKA 运行库") || exe != engine || !interactive) return@command
+        val note = if (EngineComponent.OptiScaler in selected)
+            "OptiScaler 会安装 bin/dxgi.dll，游戏下次运行时加载。已有同名 DLL 将被替换，INI 设置保留。"
+        else "不会更改画面偏好。"
+        if (!dialogs.confirm("将从内置资源安装或修复以下组件。\n$names\n${local.folder}\n$note",
+                "安装 $adapter 组件") || exe != engine || !interactive) return@command
         cancelPreparation()
-        startRuntimeTask(local, names, RuntimeTransfer(local, selected, downloadPriority.resolved()))
+        startRuntimeTask(local, names, RuntimeTransfer(local, selected))
     }
 
     private fun startRuntimeTask(local: LocalEngine, title: String, job: ManagedTransfer) {
         val dest = if (job is WebViewRuntime.Install) "Windows 共享组件" else local.folder.toString()
         check(downloads.start(DownloadKind.RUNTIME, "安装 $title", dest, job) {
-            if (local.exe == engine && adapter == VodkaAdapter) refreshRuntimes()
+            if (local.exe == engine && adapter == local.build.adapter) refreshRuntimes()
         }) { "已有运行库任务，请先在下载进度中处理。" }
         showDownloadCenter()
     }
@@ -652,7 +680,7 @@ internal class LauncherState(val lib: Library, val dialogs: HostDialogs, val onE
                 if (requirements.ready) return@preparing finishPreparation(files)
                 check(!downloads.occupied(DownloadKind.RUNTIME)) { "请先在下载进度页完成已有的运行库任务。" }
                 p.move(LaunchStage.CONFIRM, "正在确认必需组件……")
-                val task = requirements.request(dialogs, downloadPriority.resolved())
+                val task = requirements.request(dialogs)
                 if (!current(p)) return@preparing
                 if (task == null) {
                     launchFlow.clear()
@@ -714,8 +742,7 @@ internal class LauncherState(val lib: Library, val dialogs: HostDialogs, val onE
         val dir = game?.parent?.takeIf { gameNeeded && Files.isDirectory(it) }
         val limit = seeds.uploadMiB
         val down = downloadMiB
-        val priority = downloadPriority.resolved()
-        val request = LaunchRequest(p.target, requested, allMissing, adapter, local, version, dir, priority, limit)
+        val request = LaunchRequest(p.target, requested, allMissing, adapter, local, version, dir, limit)
         p.move(LaunchStage.CONFIRM, "请确认启动所需的文件……")
         val choice = request.confirm(dialogs, transfers)
         if (!current(p)) return
@@ -735,7 +762,7 @@ internal class LauncherState(val lib: Library, val dialogs: HostDialogs, val onE
                 return
             }
         }
-        check(p.target == lib.destination && (version == null || (version === release && priority == downloadPriority.resolved())) &&
+        check(p.target == lib.destination && (version == null || version === release) &&
             (!gameNeeded || (gate.available && seedSlotFree() && limit == seeds.uploadMiB && down == downloadMiB &&
                 dir == game?.parent?.takeIf { Files.isDirectory(it) })) &&
             p.plan.next(launchFiles(), downloads.rows) == LaunchFileStep.Pending(start)) {
@@ -749,7 +776,7 @@ internal class LauncherState(val lib: Library, val dialogs: HostDialogs, val onE
         }
         for (kind in requested) {
             val started = when (kind) {
-                DownloadKind.ENGINE -> startEngineDownload(checkNotNull(version), priority)
+                DownloadKind.ENGINE -> startEngineDownload(checkNotNull(version))
                 DownloadKind.GAME -> startGameDownload(p.target, limit, offerSeedPlan = false,
                     requested = if (dir == null) SeedPart.entries.toSet() else setOf(SeedPart.ARCHIVE), dir = dir)
                 else -> error("Unexpected launch download")

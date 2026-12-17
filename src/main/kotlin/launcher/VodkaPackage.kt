@@ -61,7 +61,7 @@ internal object VodkaPackage {
         val shaders = releaseHash(resources.joinToString("\n") { "$it ${fileDigest(root.resolve(it))}" }.toByteArray())
         require(build != BASELINE || shaders == SHADERS) { "VODKA v0.7.0 着色器缺失或已被修改。" }
         val script = LocalFiles.read(root.resolve(SCRIPT), 512 * 1024L)
-        require(VodkaRuntime.entries.all { it.compatible(script) }) {
+        require(EngineComponent.baseline.all { it.compatible(script) }) {
             "当前包的运行库清单与已适配版本不同，未写入组件。请改用 VODKA v0.7.0 或更新启动器。"
         }
         return (listOf(build, shaders) + required.map { fileDigest(root.resolve(it)) }).joinToString("\n")
@@ -86,7 +86,7 @@ internal object VodkaPackage {
         val stamp = receipt(source, resources)
         if (original.managedBy(root) && matchesReceipt(original) { stamp }) return original
         val names = required + resources + extras.filter { Files.exists(source.resolve(it), NOFOLLOW_LINKS) } +
-            VodkaRuntime.entries.flatMap { component ->
+            EngineComponent.vodka.flatMap { component ->
                 component.members.filter { it.presentAt(source) }.map { it.path }
             }
         val manifest = names.associateWith { fileDigest(source.resolve(it)) }

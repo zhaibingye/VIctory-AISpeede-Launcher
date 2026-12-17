@@ -12,8 +12,8 @@ internal class EngineController(
     private val log: (String) -> Unit,
     private val changed: () -> Unit,
     private val probe: () -> LarpGpu = { LarpGpu.detect() },
-    private val history: (TranslatorAdapter, DownloadPriority) -> List<Release> = { repo, priority ->
-        Releases.history(repo, log, priority)
+    private val history: (TranslatorAdapter) -> List<Release> = { repo ->
+        Releases.history(repo, log)
     },
     private val installed: (TranslatorAdapter) -> List<LocalEngine> = { localEngines(it, log = log) }
 ) {
@@ -27,6 +27,8 @@ internal class EngineController(
         private set
     var scanning by mutableStateOf(false)
         private set
+    var bundled by mutableStateOf(emptyList<Release>())
+        private set
     var versions by mutableStateOf(emptyList<Release>())
         private set
     private var gpuStarted = false
@@ -34,7 +36,7 @@ internal class EngineController(
         private set
     private var vodkaRelease by mutableStateOf<Release?>(null)
     val release get() = if (adapter == LarpAdapter) larpSelection.download(versions) else vodkaRelease
-    private var lookupMessage by mutableStateOf("正在读取 GitHub 正式版本……")
+    private var lookupMessage by mutableStateOf("正在读取正式版本……")
     val releaseMessage get() = if (adapter == LarpAdapter && versions.isNotEmpty() &&
         !larpSelection.pending && release == null) larpSelection.missingMessage else lookupMessage
     var releaseLookupFailed by mutableStateOf(false)
@@ -47,6 +49,7 @@ internal class EngineController(
         releases.invalidate()
         scanning = false
         lookup = false
+        bundled = emptyList()
         versions = emptyList()
         vodkaRelease = null
     }
@@ -88,24 +91,35 @@ internal class EngineController(
         }
     }
 
-    fun discover(priority: DownloadPriority) {
+    fun discover(online: Boolean = false) {
         if (lookup) return
         val repo = adapter
         detectLarpGpu()
-        lookup = true; vodkaRelease = null; versions = emptyList(); releaseLookupFailed = false
-        lookupMessage = "正在检查正式版本……"
-        releases.submit({ history(repo, priority) }) { result ->
+        lookup = true
+        bundled = emptyList()
+        versions = emptyList()
+        vodkaRelease = null
+        releaseLookupFailed = false
+        lookupMessage = if (online) "正在检查官方版本……" else "正在读取内置资源……"
+        releases.submit({
+            val local = OfflineBundles.available(repo)
+            val result = if (online || local.isEmpty()) runCatching { history(repo) } else null
+            Triple(local, result?.getOrNull().orEmpty(), result?.exceptionOrNull())
+        }) { result ->
             lookup = false
-            versions = result.getOrDefault(emptyList())
-            if (repo == VodkaAdapter) vodkaRelease = VodkaAdapter.recommended(versions)
-            releaseLookupFailed = result.isFailure
-            lookupMessage = result.fold(
-                { when {
-                    it.isEmpty() -> "暂无可下载的正式版本。"
-                    repo == VodkaAdapter && release == null -> "最新 ${it.first().tag} · 暂无实机验证版，请手动选版。"
-                    else -> "最新版本：${it.first().tag}"
-                } },
-                { "版本检查失败：${it.message}\n可重试或在启动页选择本地转译器。" })
+            val (local, remote, error) = result.getOrElse { Triple(emptyList(), emptyList(), it) }
+            bundled = local
+            versions = (remote + local).distinctBy { it.key }
+            if (repo == VodkaAdapter) {
+                vodkaRelease = VodkaAdapter.recommended(versions) ?: versions.firstOrNull()
+            }
+            releaseLookupFailed = error != null
+            lookupMessage = when {
+                error != null -> "版本检查失败：${error.message}" + if (local.isNotEmpty()) "，仍可安装内置版本。" else ""
+                versions.isEmpty() -> "暂无可用的正式版本。"
+                remote.isEmpty() -> "内置 ${local.first().tag}，可离线安装。检查更新可查看其他正式版本。"
+                else -> "最新正式版 ${remote.first().tag}"
+            }
             changed()
         }
     }

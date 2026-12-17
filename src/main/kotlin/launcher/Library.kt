@@ -7,7 +7,7 @@ import java.util.Properties
 
 internal const val GAME = "game_scarlett_master.exe"
 internal const val ORIGINAL_AUTHOR = "烨染霜华"
-internal const val DOWNLOAD_PRIORITY = "downloadPriority"
+internal const val DOWNLOAD_PRIORITY = "launcher.downloadSource"
 internal val local: Path = Path.of(requireNotNull(System.getenv("LOCALAPPDATA")))
 internal val installDir: Path = System.getProperty("jpackage.app-path")?.let { Path.of(it).toAbsolutePath().parent }
     ?: Path.of("").toAbsolutePath().normalize()
@@ -69,5 +69,5 @@ internal class Option(val key: String, val label: String, vararg choices: Pair<S
     val choices = choices.map { Choice(it.first, it.second) }
     fun selected(lib: Library) = choices.firstOrNull { it.value == lib.get(key) } ?: choices.first()
 }
-internal val downloadPriorityOption = Option(DOWNLOAD_PRIORITY, "优先下载来源",
+internal val downloadPriorityOption = Option(DOWNLOAD_PRIORITY, "启动器下载源",
     *DownloadPriority.entries.map { it.key to it.label }.toTypedArray())

@@ -40,8 +40,8 @@ internal data class AboutLink(val url: String, val description: String)
 internal val aboutLinks = listOf(
     AboutLink(AUTHOR_URL, "这是启动器作者的 B 站主页，点击查看视频和动态。"),
     AboutLink(LAUNCHER_REPOSITORY, "VIctory 启动器的源码、使用说明和 Windows 便携版下载。"),
-    AboutLink("https://github.com/${VodkaAdapter.repo}", "VODKA 官方界面与转译器。查看便携包、运行库和操作说明。"),
-    AboutLink("https://github.com/${LarpAdapter.repo}", "LarpCity 转译器的完整安装包和使用指南，提供 XSS 和 XSX 两个启动入口。")
+    AboutLink("${VodkaAdapter.site}/releases", "VODKA 官方界面与转译器。查看便携包、运行库和操作说明。"),
+    AboutLink("${LarpAdapter.site}/releases", "LarpCity 转译器的完整安装包和使用指南，提供 XSS 和 XSX 两个启动入口。")
 )
 
 private suspend fun browse(url: String) = withContext(Dispatchers.IO) {
@@ -69,7 +69,7 @@ private suspend fun browse(url: String) = withContext(Dispatchers.IO) {
                 Symbol(Mark.TV, Modifier.size(27.dp), Color(0xFFD64176))
             }
         } else {
-            LinkCard(link.url.removePrefix("https://github.com/"), link.description, { open(link.url) }) {
+            LinkCard(link.url.removePrefix("https://").removePrefix("github.com/"), link.description, { open(link.url) }) {
                 Image(painterResource("icons/mark-github-24.svg"), "GitHub", Modifier.size(28.dp))
             }
         }

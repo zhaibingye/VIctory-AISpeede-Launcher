@@ -205,11 +205,12 @@ class VodkaTest {
     }
 
     @Test fun runtimeCatalogAndWebViewPresenceAreIndependent() {
-        assertEquals(9, VodkaRuntime.entries.size)
-        val entries = VodkaRuntime.entries.flatMap { it.members }
-        assertEquals(36, entries.size)
+        assertEquals(12, EngineComponent.vodka.size)
+        assertEquals(4, EngineComponent.forAdapter(LarpAdapter).size)
+        val entries = EngineComponent.vodka.flatMap { it.members }
+        assertEquals(39, entries.size)
         assertEquals(entries.size, entries.map { it.path.lowercase() }.distinct().size)
-        for (item in VodkaRuntime.entries) {
+        for (item in EngineComponent.vodka) {
             assertEquals(RuntimeStatus.MISSING, item.status(root))
             val dll = root.resolve(item.members.first { it.path.endsWith(".dll") }.path)
             Files.createDirectories(dll.parent)
@@ -223,52 +224,34 @@ class VodkaTest {
         })
     }
 
-    @Test fun runtimeDownloadsFollowNewCdnHostsAndRetrySkipsInstalledComponents() {
+    @Test fun offlineComponentsInstallInTheSelectedCopyAndAreNotReinstalled() {
         val installs = root.resolve("engines")
         val engine = importEngine(fakeVodka(root.resolve("external")), installs)
-        val components = VodkaRuntime.entries.toList()
-        val resources = components.flatMap { it.members }.groupBy { it.url }.toList()
-        var requests = 0
-        val job = RuntimeTransfer(engine, components, DownloadPriority.GITHUB, installs, root.resolve("data")) { uri ->
-            requests++
-            if (uri.host == "cdn.example") {
-                val files = resources[uri.path.substringAfterLast('/').toInt()].second
-                val data = if (files.first().source.isEmpty()) componentBytes(files.single().path)
-                    else vodkaArchive(files.associate { it.source to componentBytes(it.path) })
-                ComponentReply(uri, bytes = data)
-            } else {
-                val index = resources.indexOfFirst { it.first == uri.toString() }
-                check(index >= 0)
-                ComponentReply(uri, "https://cdn.example/files/$index")
-            }
-        }
+        val components = EngineComponent.vodka
+        val resources = components.flatMap { it.files(VodkaAdapter) }
+        val pack = Files.write(root.resolve("components.zip"), vodkaArchive(resources.associate {
+            it.source to componentBytes(it.path)
+        }))
+        val job = RuntimeTransfer(engine, components, installs, root.resolve("data"), pack)
         job.run(TransferControl({})) {}
         for (component in components) {
             assertEquals(RuntimeStatus.INSTALLED, component.status(engine.folder))
             for (item in component.members)
                 assertContentEquals(componentBytes(item.path), Files.readAllBytes(engine.folder.resolve(item.path)))
         }
+        Files.delete(pack)
         job.run(TransferControl({})) {}
-        assertEquals(resources.size * 2, requests)
     }
 
-    @Test fun onlyRuntimeRedirectsAllowUnlistedHttpsHosts() {
-        val runtime = VodkaRuntime.D3D12.members.first().url
-        fun rejected(url: String, location: String, content: HttpContent) {
+    @Test fun publisherDoesNotRedirectToAnUnrelatedOrInsecureDownload() {
+        for (redirect in listOf("https://cdn.example/file", "http://git.gtahub.st/file", "https://other@git.gtahub.st/file")) {
             var hits = 0
             assertFailsWith<IOException> {
-                DownloadHttp.exchange(url, false, content, TransferControl({}), emptyMap(), {
-                    hits++
-                    ComponentReply(it, location)
-                }) { _, _ -> error("unexpected response") }
+                DownloadHttp.exchange("https://git.gtahub.st/skuza/vodka", false, HttpContent.RELEASE_FILE,
+                    TransferControl({}), emptyMap(), { hits++; ComponentReply(it, redirect) }) { _, _ -> error("unexpected") }
             }
             assertEquals(1, hits)
         }
-        rejected(runtime, "http://cdn.example/file", HttpContent.VODKA_COMPONENT)
-        rejected(runtime, "https://cdn.example:8080/file", HttpContent.VODKA_COMPONENT)
-        rejected(runtime, "https://other@cdn.example/file", HttpContent.VODKA_COMPONENT)
-        rejected(WebViewRuntime.BOOTSTRAPPER, "https://cdn.example/file", HttpContent.WEBVIEW_INSTALLER)
-        rejected("https://github.com/skuza-oss/vodka", "https://cdn.example/file", HttpContent.RELEASE_FILE)
     }
 
     @Test fun shortResponsesAndErrorPagesAreNotInstalled() {
@@ -329,7 +312,7 @@ class VodkaTest {
     }
 
     @Test fun eachComponentRollsBackItsOriginalFilesIfCommitFailsHalfway() {
-        for (component in VodkaRuntime.entries) {
+        for (component in EngineComponent.entries) {
             val app = Files.createDirectories(root.resolve(component.name).resolve("app"))
             val stage = Files.createDirectory(app.parent.resolve("stage"))
             val items = component.members

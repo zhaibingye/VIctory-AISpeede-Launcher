@@ -34,10 +34,10 @@ private val DownloadPhase.label: String get() = when (this) {
 }
 
 private val DownloadKind.service: String get() = when (this) {
-    DownloadKind.RUNTIME -> "VODKA · 运行库"
-    DownloadKind.ENGINE -> "GitHub Releases"
+    DownloadKind.RUNTIME -> "转译器组件"
+    DownloadKind.ENGINE -> "转译器安装"
     DownloadKind.GAME -> "qBittorrent EE"
-    DownloadKind.LAUNCHER -> "启动器 · GitHub Releases"
+    DownloadKind.LAUNCHER -> "启动器更新"
 }
 
 @Composable internal fun TransferCard(row: DownloadRow, app: LauncherState) {
@@ -97,17 +97,18 @@ private val DownloadKind.service: String get() = when (this) {
             key(meter.name) { StreamMeter(meter, running, payload = false) }
         }
         if (!row.managed && running) Body("此任务由外部服务执行，无法在启动器内暂停或取消。")
+        if (row.kind == DownloadKind.LAUNCHER && row.canCancel(true)) UpdateSourcePicker(app)
         TransferActions(row, app)
     }
 }
 
 @Composable internal fun ManualDownloadFallback(app: LauncherState, launcher: Boolean) {
     val instructions = if (launcher) "请先退出启动器，再将完整 Windows x64 便携包中的程序文件解压到原目录，保留个人配置。"
-        else if (app.adapter == VodkaAdapter) "下载官方 vodka-win64.zip，核对同版 SHA256SUMS.txt，完整解压后导入目录。"
+        else if (app.adapter == VodkaAdapter) "下载官方 vodka-win64.zip，完整解压后导入目录。"
         else "下载官方 LarpCity Windows FULL 包，解压后在启动页导入。"
     Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp), color = Mist) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Text("自动来源不可用？", color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+            Text("当前下载源不可用？", color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
             Body("$instructions 请确认文件来源和版本。")
             Action("打开官方发行页", { app.openReleasePage(launcher) }, enabled = !app.downloads.closing, symbol = Mark.LINK)
         }

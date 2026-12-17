@@ -33,7 +33,11 @@
 
 ## 下载来源与重试
 
-转译器和启动器更新只使用 GitHub 官方与 gh-proxy.com。可在下载设置调整优先级，每轮先尝试首选来源，再尝试另一来源，最多两轮。两个来源都失败时可打开对应的 GitHub 发行页。**VODKA 压缩包核对同版本 SHA-256 清单，LarpCity 和启动器更新请自行确认来源。** 服务端支持且文件标识一致时可续传。切换转译器或版本会取消本次自动启动，已创建的任务仍可在下载进度页查看。 另见 [VODKA 运行库](getting-started.md#vodka-运行库)。
+3.0 完整包在 app/bundles 中保留三种 LarpCity Windows FULL、VODKA 和组件包。转译器可直接离线安装。点「检查更新」后分别读取 [LarpCity](https://git.larpcity.xyz/larpcity/larp/releases) 和 [VODKA](https://git.gtahub.st/skuza/vodka/releases) 的官方发行版本。同版本内置包优先，其他版本从该项目发布站安装。另见 [VODKA 运行库](getting-started.md#vodka-运行库)。
+
+启动器更新先查 GitHub 正式版本，仅在查询失败时按 EdgeOne、网盘的顺序查询版本。完整 ZIP 默认从 gh-proxy EdgeOne 下载，玩家也可以手选网盘或 GitHub 官方。失败后在原线路最多自动重试 3 次。支持分段且文件标识一致时使用 8 线程续传。**切换下载源会删除原线路的未完成进度**，当前未完成任务改从新线路重新下载同一版本。下载时不比对远端 SHA-256，请确认文件来源可信。
+
+从 v2.3.0 升到 v3.0.0 时仍由旧程序下载和安装。需要手动覆盖时，请先备份存档并退出游戏、转译器和启动器。将新版 VIctoryLauncher 内的文件覆盖到旧 EXE 所在目录，保留 launcher.properties、LauncherData 和 engines。
 
 ## P2P 下载与做种
 
@@ -54,9 +58,10 @@
 
 ## 从源码构建
 
-使用 Windows x64、64 位 PowerShell、Visual Studio C++ x64 工具、Windows SDK 10.0.19041 或以上以及 7-Zip。项目使用 Kotlin/JVM 17 和 Compose Desktop。无需检出转译器仓库。在项目根目录运行以下命令。
+使用 Windows x64、64 位 PowerShell、Visual Studio C++ x64 工具、Windows SDK 10.0.19041 或以上、Python 3.10 或以上和 7-Zip。项目使用 Kotlin/JVM 17 和 Compose Desktop。无需检出转译器仓库。在项目根目录运行以下命令。
 
 ```powershell
+python scripts/public/prepare-bundles.py
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\package.ps1
 ```
 

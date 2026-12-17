@@ -26,7 +26,6 @@ internal fun extractRelease(w: ReleaseWorkspace, archive: Path, version: Path, c
     val files = hashSetOf<Path>()
     val entries = HashSet<String>()
     val hashes = mutableMapOf<Path, String>()
-    w.check(archive, false)
     ZipFile(archive.toFile()).use { zip ->
         val headers = zip.fileHeaders
         releaseCheck(!zip.isSplitArchive && headers.size <= 100_000) { "Unsupported ZIP (split or too many entries)" }

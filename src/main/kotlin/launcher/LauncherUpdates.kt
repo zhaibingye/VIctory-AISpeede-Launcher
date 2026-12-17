@@ -32,11 +32,11 @@ internal sealed interface LauncherUpdateStatus {
     data class Failed(val detail: String) : LauncherUpdateStatus
 
     val message: String get() = when (this) {
-        Idle -> "可手动检查 GitHub 上的启动器正式版。"
+        Idle -> "可检查启动器正式版。"
         Checking -> "正在按来源顺序检查启动器正式版……"
         is NoUpdate -> when {
             latest == running -> "当前已是最新正式版 v$latest。"
-            else -> "GitHub 最新正式版为 v$latest；当前版本更高，不会降级。"
+            else -> "最新正式版为 v$latest；当前版本更高，不会降级。"
         }
         is Available -> "发现新版 v${candidate.version}，可下载 Windows x64 便携包。"
         is Ready -> "新版 v$version 已就绪。确认后将退出并在当前目录更新。"
@@ -60,24 +60,37 @@ internal object LauncherUpdates {
     private fun assetName(version: LauncherVersion) = "VIctoryLauncher-v$version-windows-x64.zip"
 
     fun check(parent: Path, currentVersion: LauncherVersion = current,
-              priority: DownloadPriority = DownloadPriority.GITHUB,
-              open: (URI) -> HttpsURLConnection = DownloadHttp::connect): LauncherUpdateStatus =
-        Releases.cycleSources("检查启动器更新", priority) { source, _ ->
-            Releases.releaseJson("$API/latest", source.proxy, open) { meta ->
-                releaseCheck(meta.githubFlag("draft") == false && meta.githubFlag("prerelease") == false) {
-                    "没有返回有效的启动器正式版。"
+              open: (URI) -> HttpsURLConnection = DownloadHttp::connect): LauncherUpdateStatus {
+        val failures = mutableListOf<String>()
+        // Only metadata may fall back. Never change the selected source of the ZIP.
+        for (source in listOf(DownloadPriority.GITHUB, DownloadPriority.MIRROR, DownloadPriority.CLOUD)) {
+            try {
+                if (source == DownloadPriority.CLOUD) {
+                    val version = CloudReleaseSource(open).latest()
+                    return if (version <= currentVersion) LauncherUpdateStatus.NoUpdate(version, currentVersion)
+                    else LauncherUpdateStatus.Available(Candidate(version), parent.toAbsolutePath().normalize())
                 }
-                val version = meta.githubText("tag_name")?.takeIf { it.startsWith("v") }?.let { LauncherVersion.parse(it.drop(1)) }
-                    ?: throw IOException("无效的启动器版本标签。")
-                if (version <= currentVersion) LauncherUpdateStatus.NoUpdate(version, currentVersion)
-                else {
-                    releaseCheck(Releases.uploadedAssets(meta).count { it == assetName(version) } == 1) {
-                        "未找到唯一的 Windows x64 便携包。"
+                return Releases.releaseJson("$API/latest", source == DownloadPriority.MIRROR, open) { meta ->
+                    releaseCheck(meta.githubFlag("draft") == false && meta.githubFlag("prerelease") == false) {
+                        "没有返回有效的启动器正式版。"
                     }
-                    LauncherUpdateStatus.Available(Candidate(version), parent.toAbsolutePath().normalize())
+                    val version = meta.githubText("tag_name")?.takeIf { it.startsWith("v") }?.let { LauncherVersion.parse(it.drop(1)) }
+                        ?: throw IOException("无效的启动器版本标签。")
+                    if (version <= currentVersion) LauncherUpdateStatus.NoUpdate(version, currentVersion)
+                    else {
+                        releaseCheck(Releases.uploadedAssets(meta).count { it == assetName(version) } == 1) {
+                            "未找到唯一的 Windows x64 便携包。"
+                        }
+                        LauncherUpdateStatus.Available(Candidate(version), parent.toAbsolutePath().normalize())
+                    }
                 }
+            } catch (e: IOException) {
+                DownloadHttp.checkRequest(null)
+                failures.add("${source.label} · ${e.message}")
             }
         }
+        throw ReleaseSourcesExhausted(failures.joinToString("\n"), null)
+    }
 }
 
 /** The staged image is temporary. Only the post-exit helper can change live program files. */
@@ -102,7 +115,7 @@ internal class LauncherUpdateImage(val update: LauncherUpdates.Candidate) {
             val version = app.getJarEntry(LAUNCHER_VERSION_RESOURCE)?.let { entry ->
                 app.getInputStream(entry).use { it.readNBytes(64).toString(Charsets.UTF_8).trim() }
             }
-            releaseCheck(version == update.version.toString()) { "便携包内的启动器版本与 GitHub 标签不一致。" }
+            releaseCheck(version == update.version.toString()) { "便携包内的启动器版本与 目标版本不一致。" }
         }
         val manifest = files.sorted().joinToString("\n") { file ->
             val rel = image.relativize(file)
@@ -120,7 +133,7 @@ internal class LauncherUpdateImage(val update: LauncherUpdates.Candidate) {
     }
 
     fun transfer(parent: Path, home: Path = stateDir.resolve("launcher-updates"),
-                 priority: DownloadPriority = DownloadPriority.GITHUB,
+                 priority: DownloadPriority = DownloadPriority.MIRROR,
                  open: (URI) -> HttpsURLConnection = DownloadHttp::connect): ManagedTransfer =
         ReleaseTransfer(update.release, parent, home, this, priority, open)
 }
