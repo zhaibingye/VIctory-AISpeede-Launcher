@@ -93,6 +93,16 @@ class CheckLocalImport {
                 var job = new ReleaseTransfer(release, root, data.resolve("tmp"), null, DownloadPriority.MIRROR,
                     uri -> { throw new AssertionError("Offline installation tried to connect to " + uri.getHost()); });
                 var engine = adapter.inspect(job.run(control(), log -> Unit.INSTANCE));
+                if (adapter == LarpAdapter.INSTANCE) {
+                    if (!release.getTag().equals(engine.getTag()) || !release.getBuild().equals(engine.getBuild()))
+                        throw new AssertionError("Unexpected LarpCity build for " + release.getName());
+                    for (var choice : launcher.TranslatorKt.getLarpEntry().getChoices()) {
+                        var plan = adapter.prepare(engine, local.resolve("game_scarlett_master.exe"), choice, data);
+                        if (!plan.getEntry().equals(choice.getValue()) ||
+                                !Files.isRegularFile(engine.getFolder().resolve(plan.getEntry())))
+                            throw new AssertionError("Missing LarpCity entry " + choice.getValue());
+                    }
+                }
                 var components = EngineComponent.Companion.forAdapter(adapter);
                 var runtime = new RuntimeTransfer(engine, components, root, data, bundles.getComponents());
                 Path settings = engine.getFolder().resolve("bin/OptiScaler.ini");

@@ -36,7 +36,7 @@ internal class EngineController(
         private set
     private var vodkaRelease by mutableStateOf<Release?>(null)
     val release get() = if (adapter == LarpAdapter) larpSelection.download(versions) else vodkaRelease
-    private var lookupMessage by mutableStateOf("正在读取正式版本……")
+    private var lookupMessage by mutableStateOf("正在读取版本……")
     val releaseMessage get() = if (adapter == LarpAdapter && versions.isNotEmpty() &&
         !larpSelection.pending && release == null) larpSelection.missingMessage else lookupMessage
     var releaseLookupFailed by mutableStateOf(false)
@@ -116,8 +116,9 @@ internal class EngineController(
             releaseLookupFailed = error != null
             lookupMessage = when {
                 error != null -> "版本检查失败：${error.message}" + if (local.isNotEmpty()) "，仍可安装内置版本。" else ""
-                versions.isEmpty() -> "暂无可用的正式版本。"
-                remote.isEmpty() -> "内置 ${local.first().tag}，可离线安装。检查更新可查看其他正式版本。"
+                versions.isEmpty() -> "暂无可用版本。"
+                remote.isEmpty() -> "内置 ${local.first().tag}，可离线安装。检查更新可查看其他版本。"
+                remote.first().prerelease -> "最新可用版本 ${remote.first().tag}（测试版）"
                 else -> "最新正式版 ${remote.first().tag}"
             }
             changed()

@@ -6,7 +6,9 @@
 
 `Translator.kt` 注册 VODKA 与 LarpCity。`Library.kt` 保留 `launcher.properties` 中的游戏、档案和下载位置，按 `vodka.engine` 或 `larp.engine` 选用。旧程序路径不参与选择。`larp.entry` 仅适用于 LarpCity。
 
-`Releases.kt` 按仓库和精确附件名枚举正式版。`ReleaseTransfer.kt` 优先使用内置只读 ZIP，在线版本从各自的官方站下载到受管暂存。内置文件留在 app/bundles，清理任务时只处理下载工作目录。`ReleaseArchive.kt` 检查路径、重复项、大小与 CRC，将通过检查的包同卷移动到安装目录。LarpCity 检查 FULL 包的显卡和版本。启动器自更新独立处理。
+`Releases.kt` 按仓库和附件名列出正式版，以及 `bundles.txt` 指定的候选版。LarpCity v1.4-rc.3 的 AMD 和 Intel Arc 版本在文件名和 `BUILD.txt` 中将显卡标识放在 `-rc.3` 之前。安装后统一显示发行标签，继续通过 XSS 或 XSX 脚本启动。
+
+`ReleaseTransfer.kt` 优先使用内置只读 ZIP，在线版本从各自的官方站下载到受管暂存。下载支持跨域 HTTPS 跳转，每次跳转都保留分段和续传请求头。内置文件留在 app/bundles，清理任务时只处理下载工作目录。`ReleaseArchive.kt` 检查路径、重复项、大小与 CRC，将通过检查的包同卷移动到安装目录。LarpCity 检查 FULL 包的显卡和版本。启动器自更新独立处理。
 
 选用 LarpCity 后，`EngineController` 在后台并行查询版本和运行一次 `tools/gpu-probe.exe --adapters`。原生工具按 DXGI 高性能顺序列出硬件适配器。`LarpGpu.kt` 按 PCI 厂商 ID 匹配，缺少工具、超时或无法识别时默认 NVIDIA。手选的完整包只在当前会话生效，刷新时按发行标签和附件名重新定位。自动推荐按发行时间向前找同显卡包，启动时优先保留已选用的本地版本。
 

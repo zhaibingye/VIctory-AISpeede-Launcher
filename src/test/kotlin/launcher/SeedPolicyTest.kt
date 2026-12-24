@@ -90,7 +90,7 @@ class SeedPolicyTest {
             starts.incrementAndGet(); check(wanted.demand().running == both)
             report(sample(500, 44)) // much more than both targets combined, but archive still needs one byte
             active(); check(wanted.demand().running == setOf(ARCHIVE)); partial.countDown(); finish.waitFor()
-            report(sample(archiveBytes = 45)); pastThreshold.incrementAndGet(); Unit
+            report(sample(archiveBytes = 45)); pastThreshold.incrementAndGet()
         }, { 0L }) // no periodic checkpoint; reaching one goal itself checkpoints the plan
         try {
             edt { c.start(game, SeedMode.RATIO, 1, 1.5, 2.25, 4) }; partial.waitFor()
@@ -176,7 +176,7 @@ class SeedPolicyTest {
         val queue = LinkedBlockingQueue<(SeedControl, (SeedSample) -> Unit) -> Unit>()
         fun step(body: (SeedControl, (SeedSample) -> Unit) -> Unit) {
             val done = java.util.concurrent.CompletableFuture<Unit>()
-            queue.add { control, report -> try { body(control, report); done.complete(Unit) } catch (e: Throwable) { done.completeExceptionally(e) }; Unit }
+            queue.add { control, report -> try { body(control, report); done.complete(Unit) } catch (e: Throwable) { done.completeExceptionally(e) } }
             done.get(5, TimeUnit.SECONDS)
         }
         fun center() = SeedCenter(state, {}, { true }, { _, _, active, control, report ->
@@ -272,7 +272,7 @@ class SeedPolicyTest {
         Files.writeString(file, "version=1\nuploadMiB=19\nenabled=true\nexe=$game\nreceipt=$id\nmode=RATIO\nminutes=10\nratio=1.1\nnanos=20\nuploaded=320\ntotal=100\n")
         val starts = AtomicInteger()
         repeat(2) {
-            val c = SeedCenter(state, {}, { true }, { _, _, _, _, _ -> starts.incrementAndGet(); Unit })
+            val c = SeedCenter(state, {}, { true }, { _, _, _, _, _ -> starts.incrementAndGet() })
             try {
                 edt {
                     c.restore(); assertFalse(c.working || c.activePlan); assertEquals(19, c.uploadMiB); assertNull(c.mode)
@@ -304,7 +304,7 @@ class SeedPolicyTest {
         val plan = SeedPlan(game, id, SeedMode.TIMED, 1, 1.0, 2.0, stats = SeedStats(60_000_000_000L))
         val starts = AtomicInteger()
         fun rejected() {
-            val c = SeedCenter(state, {}, { true }, { _, _, _, _, _ -> starts.incrementAndGet(); Unit })
+            val c = SeedCenter(state, {}, { true }, { _, _, _, _, _ -> starts.incrementAndGet() })
             try { edt { c.restore() }; idle(c); assertFalse(edt { c.activePlan }) } finally { edt { c.dispose() } }
             assertEquals(0, starts.get())
         }

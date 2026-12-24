@@ -256,6 +256,21 @@ class ReleaseTransferTest {
         check(versions.map { engineDirectory(Path.of("test"), it) }.distinct().size == 3)
     }
 
+    @Test fun bundledLarpCandidateKeepsOneReleaseTagForAllThreeVendors() {
+        val names = listOf("larp-v1.4-rc.3-windows-FULL.zip", "larp-v1.4-amd-rc.3-windows-amd-FULL.zip",
+            "larp-v1.4-arc-rc.3-windows-arc-FULL.zip")
+        val assets = names.joinToString(",") { """{"name":"$it"}""" }
+        val entry = """{"id":10,"draft":false,"prerelease":true,"tag_name":"v1.4-rc.3","published_at":"2026-12-23T00:00:00Z","assets":[$assets]}"""
+        val page = "[$entry,${entry.replace("rc.3", "rc.4")}]"
+        val versions = Releases.history(LarpAdapter, {}) { uri -> Reply(uri, 200, page.byteInputStream(), emptyMap()) }
+        check(versions.map { it.name } == names)
+        for ((variant, version) in LarpAdapter.variants.zip(versions)) {
+            check(version.prerelease && "测试版" in version.label)
+            check(Releases.assetUrl(version).endsWith("/v1.4-rc.3/${version.name}"))
+            check(LarpSelection(LarpGpu(variant, "GPU")).download(versions) == version)
+        }
+    }
+
     @Test fun zipSkipsHtmlResponseAndRestartsFromOfficial() = fixture { dest, home ->
         val hits = mutableListOf<String>()
         val job = ReleaseTransfer(release, dest, home, priority = DownloadPriority.MIRROR) { uri ->

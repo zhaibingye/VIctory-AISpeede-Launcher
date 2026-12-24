@@ -155,6 +155,7 @@ src/test/kotlin/launcher/TorrentPartsTest.kt
 src/test/kotlin/launcher/TorrentTransferTest.kt
 src/test/kotlin/launcher/UnpackTest.kt
 src/test/kotlin/launcher/VodkaTest.kt
+src/test/kotlin/launcher/WindowsTempDirDeletion.kt
 third-party-notices/7zip-LICENSE.txt
 third-party-notices/Apache-2.0.txt
 third-party-notices/JVM-SOURCES.tsv

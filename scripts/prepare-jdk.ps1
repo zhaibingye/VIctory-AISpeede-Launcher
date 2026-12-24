@@ -1,17 +1,21 @@
 # Private portable build JDK: no installer, admin rights or changes to JAVA_HOME/PATH.
 # Returns the path to a pinned Windows x64 Eclipse Temurin OpenJDK.
 [CmdletBinding()]
-param()
+param([switch]$InfoOnly)
 
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/deps-common.ps1"
 $cache = Join-Path (Split-Path $PSScriptRoot -Parent) '.build-tools'
-$name = 'OpenJDK17U-jdk_x64_windows_hotspot_17.0.21.1_2.zip'
-# Digest published by adoptium/temurin17-binaries for this release's exact asset.
-$hash = 'EAFBA0944F777ABDC74D5AAD16049C9B5A1275B6CE99E2939BA9F7F3E6F08C87'
-$uri = "https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21.1%2B2/$name"
+$name = 'OpenJDK25U-jdk_x64_windows_hotspot_25.0.5.1_2.zip'
+# Published by adoptium/temurin25-binaries for the exact Windows x64 HotSpot ZIP.
+$hash = '849D380AB0A64D9098E7D3A2DE28BEB73841C3B255C8284F019CCD8748C5EB5B'
+$uri = "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%2B2/$name"
+$jdk = Join-Path $cache 'jdk-25.0.5.1+2'
+# Offline packaging and checks need the same pin without installing anything.
+if ($InfoOnly) {
+    return [pscustomobject]@{ Archive = Join-Path $cache "downloads/$name"; Sha256 = $hash; Home = $jdk }
+}
 $archive = Get-CheckedFile (Join-Path $cache "downloads/$name") $hash @($uri)
-$jdk = Join-Path $cache 'jdk-17.0.21.1+2'
 if (-not (Test-Path -LiteralPath "$jdk/.prepared-$hash")) {
     $tempDir = Join-Path $cache ([Guid]::NewGuid().ToString('N'))
     $null = New-Item -ItemType Directory -Path $tempDir

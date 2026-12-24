@@ -6,7 +6,7 @@ param()
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/../support/EE-Runtime.ps1"
 $root = [IO.Path]::GetFullPath("$PSScriptRoot/../../..")
-$java = "$root/.build-tools/jdk-17.0.21.1+2/bin/java.exe"
+$java = Join-Path (& "$root/scripts/prepare-jdk.ps1" -InfoOnly).Home 'bin/java.exe'
 $versionFile = "$root/src/main/resources/launcher-version.txt"
 Assert-PlainPath $versionFile
 $version = [IO.File]::ReadAllText($versionFile).Trim()

@@ -80,7 +80,7 @@ function Stage-PublicEE($Root, $Output, $EE, $CRT, $PortableZip, $PortableSha256
                 }
             } else {
                 # Raw MZ/NSIS despite workflow artifact suffix. Force NSIS handler; never launch it.
-                if (!$SevenZip) { $SevenZip = "$env:ProgramFiles/7-Zip/7z.exe" }
+                if (!$SevenZip) { $SevenZip = "$Root/.build-tools/7zip/7z.exe" }
                 Assert-PlainPath $SevenZip
                 $selectors = @($EE.Keys | ForEach-Object { $_.Replace('/','\') })
                 & $SevenZip x -tNsis -y "-o$Output" -- $RawArtifact @selectors | Out-Host

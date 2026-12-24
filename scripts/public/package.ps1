@@ -4,8 +4,8 @@
 Create ONLY the full public Windows x64 ZIP. No dist input, network fetch, installer or launcher run.
 .NOTES
 Run from a trusted checkout/cache using 64-bit PowerShell, x64 MSVC + Windows SDK, tar.exe,
-.build-tools/downloads/OpenJDK17U-jdk_x64_windows_hotspot_17.0.21.1_2.zip (see ../prepare-jdk.ps1),
-and the prewarmed Gradle 8.8 wrapper/dependency cache (gradlew.bat verifyPackageInput).
+the verified Temurin 25 archive (see ../prepare-jdk.ps1),
+and the prewarmed Gradle 9.9.4 wrapper/dependency cache (gradlew.bat verifyPackageInput).
 See BUILD.md for pinned EE/CRT inputs, archive recovery and preflight. Never replaces an earlier release.
 #>
 [CmdletBinding()]
@@ -29,15 +29,15 @@ $dest = "$root/build/public-release/$zipName"
 if ($env:OS -ne 'Windows_NT' -or ![Environment]::Is64BitProcess) { throw 'Requires 64-bit Windows PowerShell on x64.' }
 Assert-PlainPath $dest
 if (!$PreflightOnly -and (Test-Path -LiteralPath $dest)) { throw "Move the previous ZIP before building: $dest" }
-$jdkArchive = "$root/.build-tools/downloads/OpenJDK17U-jdk_x64_windows_hotspot_17.0.21.1_2.zip"
-$jdkHash = 'eafba0944f777abdc74d5aad16049c9b5a1275b6ce99e2939ba9f7f3e6f08c87'
+$pin = & "$root/scripts/prepare-jdk.ps1" -InfoOnly
+$jdkArchive = $pin.Archive
 Assert-PlainPath $jdkArchive
-if (!$PreflightOnly -and (Get-FileHash -LiteralPath $jdkArchive).Hash -ne $jdkHash) { throw 'Incorrect cached Temurin archive.' }
+if (!$PreflightOnly -and (Get-FileHash -LiteralPath $jdkArchive).Hash -ne $pin.Sha256) { throw 'Incorrect cached Temurin archive.' }
 $gradleHome = if ($env:GRADLE_USER_HOME) { $env:GRADLE_USER_HOME } else { "$env:USERPROFILE/.gradle" }
 # Do not call the wrapper here: its bootstrap can download a distribution even with --offline.
-$gradle = "$gradleHome/wrapper/dists/gradle-8.8-bin/dl7vupf4psengwqhwktix4v1/gradle-8.8/bin/gradle.bat"
+$gradle = "$gradleHome/wrapper/dists/gradle-9.9.4-bin/cz5288b31tb0e8cpplasp7z5l/gradle-9.9.4/bin/gradle.bat"
 Assert-PlainPath $gradle
-if (!$PreflightOnly -and ![IO.File]::Exists($gradle)) { throw 'Missing cached Gradle 8.8 wrapper distribution; see this script header.' }
+if (!$PreflightOnly -and ![IO.File]::Exists($gradle)) { throw 'Missing cached Gradle 9.9.4 wrapper distribution; see this script header.' }
 
 function Copy-Plain([string]$From, [string]$To) {
     Assert-PlainPath $From; Assert-PlainPath $To
@@ -96,12 +96,12 @@ try {
     }
     & "$env:SystemRoot/System32/tar.exe" -xf $jdkArchive -C $work
     if ($LASTEXITCODE) { throw 'Verified Temurin archive did not extract.' }
-    $jdk = "$work/jdk-17.0.21.1+2"; $env:JAVA_HOME = $jdk
-    & $gradle -p $project --offline --no-daemon --no-build-cache --console=plain '-Porg.gradle.java.installations.auto-download=false' '-Pkotlin.compiler.execution.strategy=in-process' verifyPackageInput
+    $jdk = Join-Path $work (Split-Path -Leaf $pin.Home); $env:JAVA_HOME = $jdk
+    & $gradle -p $project --offline --no-daemon --no-build-cache --console=plain '-Dorg.gradle.jvmargs=-Xmx2g -Dfile.encoding=UTF-8' '-Porg.gradle.java.installations.auto-download=false' '-Pkotlin.compiler.execution.strategy=in-process' verifyPackageInput
     if ($LASTEXITCODE) { throw 'Offline Gradle verifyPackageInput failed.' }
     Assert-PlainPath "$root/third-party-notices/JVM-SOURCES.tsv"
     $deps = @(Import-Csv -LiteralPath "$root/third-party-notices/JVM-SOURCES.tsv" -Delimiter "`t")
-    if ($deps.Count -ne 47) { throw 'Expected 47 pinned dependency jars.' }
+    if (!$deps.Count) { throw 'Missing pinned dependency jars.' }
     $jars = @('launcher.jar') + $deps.jar
     Require-SameList $jars @((Get-PlainFiles $inputDir).Name) 'Gradle input'
     foreach ($row in $deps) {
@@ -117,7 +117,7 @@ try {
     } finally { $jarCheck.Dispose() }
     Copy-Plain "$root/native/unpack.cpp" "$project/native/unpack.cpp"
     & "$project/scripts/build-native.ps1" -SevenZipHome "$root/.build-tools/7zip"
-    & "$jdk/bin/java.exe" '-Djava.awt.headless=true' '-Dfile.encoding=UTF-8' -cp "$inputDir/*" "$project/scripts/MakeLauncherIcon.java" "$work/V.ico"
+    & "$jdk/bin/java.exe" '--enable-native-access=ALL-UNNAMED' '-Djava.awt.headless=true' '-Dfile.encoding=UTF-8' -cp "$inputDir/*" "$project/scripts/MakeLauncherIcon.java" "$work/V.ico"
     if ($LASTEXITCODE) { throw 'Failed to render launcher icon.' }
     Assert-PlainPath "$root/NOTICE.txt"
     New-LauncherImage -Jdk $jdk -Name $name -Destination "$work/image" -InputDirectory $inputDir -Icon "$work/V.ico" -Version $version -Notice "$root/NOTICE.txt"

@@ -2,6 +2,20 @@
 
 End users only extract the full ZIP and launch the app; `PUBLIC-PACKAGE.txt` is their guide. Never ship `dist`, a used image, a `build/obsolete-*` ZIP or a former downloader-preparation helper.
 
+## Build and test the launcher
+
+Use the [Temurin 25 LTS archive](https://adoptium.net/installation/archives/) and the [Gradle Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html). From the checkout root in PowerShell, run the following in one session. Only the current shell uses this JDK. The scripts do not require a system Java installation.
+
+```powershell
+$env:JAVA_HOME = & .\scripts\prepare-jdk.ps1
+.\gradlew.bat verifyPackageInput test
+# After preparing the 7-Zip inputs below
+.\scripts\build-native.ps1 -TestProfile
+python -B -X utf8 scripts/public/checks/test-unpack.py
+```
+
+The build targets Java 25, Kotlin 2.5.0, Compose Desktop and Material 3 1.13.0. Use Skiko 0.156.1 with this Compose release. The 0.158 line removed classes used by the desktop dispatcher. The public packager checks the exact runtime JAR names and hashes in `third-party-notices/JVM-SOURCES.tsv`. When updating dependencies refresh that table, the companion sources and `scripts/ee-ci/dependency-members.tsv`. Regenerate `runtime-files.txt` from the pinned JDK with the shared module list and jlink options whenever the JDK changes.
+
 ## Prepare inputs once, before the offline build
 
 The independent extraction tool uses [7-Zip 26.06](https://github.com/ip7z/7zip/releases/tag/26.06). Place the following upstream artifacts in `.build-tools/7zip/`, verify their SHA-256 hashes, then use an installed 7-Zip from that directory to extract files without running the installer.
@@ -11,7 +25,7 @@ The independent extraction tool uses [7-Zip 26.06](https://github.com/ip7z/7zip/
 
 After compiling native helpers run `python -B -X utf8 scripts/public/checks/test-unpack.py` with Python 3.11+ on a writable local NTFS volume. It creates disposable archives under build and executes both modes. To check a packaged version, supply the absolute path to its `tools/unpack.exe` as the first argument.
 
-Use a trusted source checkout of the release, 64-bit Windows, PowerShell 5.1+, Microsoft x64 C++ Build Tools + Windows SDK, and a writable `build` directory. Cache the exact Temurin JDK ZIP described in `scripts/prepare-jdk.ps1` under `.build-tools/downloads/`. Warm the repository's Gradle **8.8** wrapper and dependencies ahead of time (`gradlew.bat verifyPackageInput` with the pinned JDK). Keep `GRADLE_USER_HOME` consistent. `package.ps1` invokes the cached Gradle executable with `--offline`, not the wrapper. Run `python scripts/public/prepare-bundles.py` with Python 3.10+ and 7-Zip before packaging. Publisher inputs are cached in `.build-tools/offline/`. The script selects the files listed in `bundles.txt` and `vodka-runtimes.txt`, stages the distribution payload under `build/offline-bundles/`, and does not run any installer or translator. Refresh the WebView2 offline installer in the cache when preparing a new release. Keep these binaries out of the source tree. The full package includes only the six named payload files under `app/bundles`, leaving player data and installed copies outside this directory.
+Use a trusted source checkout of the release, 64-bit Windows, PowerShell 5.1+, Microsoft x64 C++ Build Tools + Windows SDK, and a writable `build` directory. Cache the exact Temurin JDK ZIP described in `scripts/prepare-jdk.ps1` under `.build-tools/downloads/`. Warm the repository's Gradle **9.9.4** wrapper and dependencies ahead of time (`gradlew.bat verifyPackageInput` with the pinned JDK). Keep `GRADLE_USER_HOME` consistent. `package.ps1` invokes the cached Gradle executable with `--offline`, not the wrapper. Run `python scripts/public/prepare-bundles.py` with Python 3.10+ and 7-Zip before packaging. Publisher inputs are cached in `.build-tools/offline/`. The script selects the files listed in `bundles.txt` and `vodka-runtimes.txt`, stages the distribution payload under `build/offline-bundles/`, and does not run any installer or translator. Refresh the WebView2 offline installer in the cache when preparing a new release. Keep these binaries out of the source tree. The full package includes only the six named payload files under `app/bundles`, leaving player data and installed copies outside this directory.
 
 **Upstream EE**: c0re100/qBittorrent-Enhanced-Edition tag `release-5.3.1.10`, commit `07dd446f6a654187c5e24f6156bc934b4c6b8110`. [Workflow run 46175642930](https://github.com/c0re100/qBittorrent-Enhanced-Edition/actions/runs/46175642930), [artifact 15276558618](https://github.com/c0re100/qBittorrent-Enhanced-Edition/actions/runs/46175642930/artifacts/15276558618), x64, libtorrent 1.2, **setup artifact**. `upload-artifact` used `archive: false`: the 42,397,437 bytes are raw MZ/NSIS even when downloaded with a `.zip` name. Save the original bytes as `.build-tools/ee-ci/ee-ci-win64-lt12.zip` (or `-RawArtifact ABSOLUTE_PATH`). Never run the installer. Do not substitute the same-tag **static** installer from the Releases page.
 
@@ -27,7 +41,7 @@ The import audit runs MSVC `dumpbin /dependents` on **all** 22 EE/Qt PE files in
 
 Set `src/main/resources/launcher-version.txt` before a new release. Gradle, both packagers, and the download page use this version. To make a new portable release visible to the in-app updater, publish a stable GitHub release tagged `v<version>` with `VIctoryLauncher-v<version>-windows-x64.zip`. The archive has the single `VIctoryLauncher/` root and its `app/launcher.jar` must embed the matching version. Do not include `launcher.properties` or per-user state.
 
-Both packagers run `scripts/public/support/Launcher-Manifest.ps1` on the fresh `jpackage` EXE. The script uses the Windows SDK's x64 `mt.exe` to declare UTF-8 in the existing manifest before hashing or signing. It preserves the JDK's DPI, privilege and compatibility settings. [Windows 10 version 1903 and later](https://learn.microsoft.com/en-us/windows/apps/design/globalizing/use-utf8-code-page) honor the declaration. The JDK 17 native launcher can then locate its runtime in paths outside the system code page before Java options take effect. The offline check reads the declaration back from the packaged EXE.
+Both packagers run `scripts/public/support/Launcher-Manifest.ps1` on the fresh `jpackage` EXE. The script uses the Windows SDK's x64 `mt.exe` to declare UTF-8 in the existing manifest before hashing or signing. It preserves the JDK's DPI, privilege and compatibility settings. [Windows 10 version 1903 and later](https://learn.microsoft.com/en-us/windows/apps/design/globalizing/use-utf8-code-page) honor the declaration. Keep this setting when switching JDKs so existing mixed-language installations remain supported. The offline check reads the declaration back from the packaged EXE.
 
 From the source root (no account, publish, application or network access during packaging):
 

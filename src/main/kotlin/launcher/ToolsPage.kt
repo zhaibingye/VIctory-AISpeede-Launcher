@@ -85,6 +85,7 @@ import java.io.File
             if (p != null) Body(p.detail, color = if (p.phase == "stopped") Ink else MaterialTheme.colorScheme.error)
             var candidates by remember(a, p) { mutableStateOf("") }
             if (p?.phase == "password") {
+                // SecureTextField is single-line. Preserve newlines between pasted passwords.
                 OutlinedTextField(candidates, { candidates = it }, Modifier.fillMaxWidth(),
                     label = { Text("解压密码") }, visualTransformation = PasswordVisualTransformation(), maxLines = 4)
                 Body("可粘贴多个候选密码，每行一个。仅用于本次解压，不会保存。")

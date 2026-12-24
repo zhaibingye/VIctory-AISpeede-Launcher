@@ -55,7 +55,7 @@ internal data class LarpSelection(val gpu: LarpGpu? = null, val manual: Release?
     // manual choice should prompt for a new selection, never substitute another ZIP.
     fun download(versions: List<Release>): Release? {
         val target = build ?: return null
-        return versions.firstOrNull { it.build == target && !it.prerelease && (manual == null || it.key == manual.key) }
+        return versions.firstOrNull { it.build == target && it.offered && (manual == null || it.key == manual.key) }
     }
 
     fun local(versions: List<LocalEngine>): LocalEngine? {

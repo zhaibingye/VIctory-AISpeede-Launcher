@@ -15,8 +15,13 @@ import java.time.Instant
 import javax.net.ssl.HttpsURLConnection
 
 internal data class Release(val tag: String, val prerelease: Boolean, val name: String, val build: EngineBuild? = null) {
-    val label get() = "${build?.title} · $tag" + if (build?.adapter != VodkaAdapter) ""
-        else if (tag in VodkaAdapter.verifiedTags) " · 已验证" else " · 待验证"
+    val label get() = "${build?.title} · $tag" + when {
+        prerelease -> " · 测试版"
+        build?.adapter != VodkaAdapter -> ""
+        tag in VodkaAdapter.verifiedTags -> " · 已验证"
+        else -> " · 待验证"
+    }
+    val offered get() = !prerelease || OfflineBundles.listed(this)
     val key get() = "$tag/$name"
 }
 
@@ -86,8 +91,8 @@ internal object Releases {
     }
 
     private fun select(adapter: TranslatorAdapter, meta: JsonObject): List<Release> {
-        if (meta.githubFlag("draft") != false || meta.githubFlag("prerelease") != false ||
-            meta.githubText("published_at") == null) return emptyList()
+        if (meta.githubFlag("draft") != false || meta.githubText("published_at") == null) return emptyList()
+        val prerelease = meta.githubFlag("prerelease") ?: return emptyList()
         val tag = meta.githubText("tag_name") ?: fail("Missing release tag")
         val assets = (meta["assets"] as? JsonArray)?.mapNotNull {
             val asset = it.asJsonObject
@@ -95,7 +100,7 @@ internal object Releases {
         } ?: return emptyList()
         return adapter.variants.mapNotNull { variant ->
             val asset = assets.singleOrNull { it == adapter.asset(tag, variant) } ?: return@mapNotNull null
-            Release(tag, false, asset, EngineBuild(adapter, variant)).also(::validateIdentity)
+            Release(tag, prerelease, asset, EngineBuild(adapter, variant)).takeIf { it.offered }?.also(::validateIdentity)
         }
     }
 
@@ -122,7 +127,7 @@ internal object Releases {
 
     internal fun validateIdentity(release: Release) {
         val build = release.build ?: fail("缺少转译器信息")
-        if (!safePart(release.tag) || release.prerelease || !safePart(release.name) ||
+        if (!safePart(release.tag) || !safePart(release.name) ||
             build.variant !in build.adapter.variants || release.name != build.adapter.asset(release.tag, build.variant))
             fail("Unsafe or unsupported release identity")
     }

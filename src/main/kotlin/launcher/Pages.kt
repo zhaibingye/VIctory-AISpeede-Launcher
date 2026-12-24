@@ -34,7 +34,7 @@ import java.nio.file.Path
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             Text(name,Modifier.weight(1f),color=Ink,fontSize=15.sp,fontWeight=FontWeight.SemiBold); Pill(if(ready) "已就绪" else if (pending) "缺主程序" else "待配置",ready)
         }
-        SelectionContainer { Body(if (pending) path?.parent.toString() else path?.toString() ?: exe) }
+        SelectionContainer { Body(if (pending) path.parent.toString() else path?.toString() ?: exe) }
         if(change!=null) Action(if(ready) "重新选择" else "选择文件或目录",change,symbol=Mark.FOLDER)
     }
 }
@@ -164,7 +164,7 @@ import java.nio.file.Path
                     val badge = if (larp != null && v == selected) " · ${larp.badge}" else ""
                     Choice(v.key, v.label + badge + (if (v in app.bundled) " · 内置" else "") + (if (installed) " · 已安装" else ""))
                 }
-                val prompt = if (larp?.pending == true) "自动匹配中，可手动选择" else "请选择正式版本"
+                val prompt = if (larp?.pending == true) "自动匹配中，可手动选择" else "请选择版本"
                 ChoiceMenu("下载版本", items.firstOrNull { it.value == selected?.key } ?: Choice("", prompt), items) { choice ->
                     releases.firstOrNull { it.key == choice.value }?.let(app::selectRelease)
                 }

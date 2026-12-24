@@ -5,8 +5,8 @@ Build a portable Windows x64 app image in dist/VIctoryLauncher (not an installer
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\package.ps1
 .NOTES
 Needs curl.exe, tar.exe, 7-Zip and x64 VS C++ tools + Windows SDK 19041+.
-Defaults to a pinned, private Temurin OpenJDK 17; no global JDK is required.
-To use an existing redistributable x64 OpenJDK 17, pass -JdkHome <directory>.
+Defaults to a pinned, private Temurin OpenJDK 25; no global JDK is required.
+To use an existing redistributable x64 OpenJDK 25, pass -JdkHome <directory>.
 The previous image, if present, is preserved alongside the new one under dist.
 To verify the JVM inputs only, run .\gradlew.bat verifyPackageInput.
 Neither preflight nor packaging launches the UI, native helpers or games.
@@ -26,9 +26,9 @@ if (-not $JdkHome) { $JdkHome = & "$PSScriptRoot/prepare-jdk.ps1" }
 else { Write-Warning 'Custom JDK: confirm its runtime redistribution terms before sharing the image. Use redistributable OpenJDK, not a commercial Oracle JDK by assumption.' }
 $JdkHome = (Resolve-Path -LiteralPath $JdkHome).Path
 if (-not (Test-Path -LiteralPath "$JdkHome/bin/jpackage.exe") -or
-    -not (Select-String -LiteralPath "$JdkHome/release" -Pattern '^JAVA_VERSION="17(?:\.|")' -Quiet) -or
+    -not (Select-String -LiteralPath "$JdkHome/release" -Pattern '^JAVA_VERSION="25(?:\.|")' -Quiet) -or
     -not (Select-String -LiteralPath "$JdkHome/release" -Pattern '^OS_ARCH="(?:x86_64|amd64)"' -Quiet)) {
-    throw 'Packaging requires a complete Windows x64 JDK 17 with jpackage and jmods.'
+    throw 'Packaging requires a complete Windows x64 JDK 25 with jpackage and jlink.'
 }
 
 $oldJavaHome = $env:JAVA_HOME
@@ -47,7 +47,7 @@ try {
     $null = New-Item -Force -ItemType Directory -Path $stage,$dist
     # Render directly from the verified launcher.jar resource; never package a stale ICO.
     $launcherIcon = Join-Path $stage 'launcher.ico'
-    & "$JdkHome/bin/java.exe" '-Djava.awt.headless=true' '-Dfile.encoding=UTF-8' -cp "$inputDir/*" "$PSScriptRoot/MakeLauncherIcon.java" $launcherIcon
+    & "$JdkHome/bin/java.exe" '--enable-native-access=ALL-UNNAMED' '-Djava.awt.headless=true' '-Dfile.encoding=UTF-8' -cp "$inputDir/*" "$PSScriptRoot/MakeLauncherIcon.java" $launcherIcon
     if ($LASTEXITCODE -ne 0) { throw "Launcher icon generation failed ($LASTEXITCODE)." }
     $modules = Get-LauncherModules
     $helpers = Get-LauncherHelpers

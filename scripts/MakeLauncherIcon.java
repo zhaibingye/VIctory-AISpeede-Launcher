@@ -30,7 +30,7 @@ class MakeLauncherIcon {
                 try (var surface = Surface.Companion.makeRasterN32Premul(sizes[i], sizes[i])) {
                     svg.render(surface.getCanvas());
                     try (var image = surface.makeImageSnapshot();
-                         var png = Objects.requireNonNull(image.encodeToData(EncodedImageFormat.PNG, 100))) {
+                         var png = Objects.requireNonNull(image.encodeToData(EncodedImageFormat.PNG, 100, 6))) {
                         frames[i] = png.getBytes();
                     }
                 }

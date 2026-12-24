@@ -38,7 +38,8 @@ function New-LauncherImage {
         '--type', 'app-image', '--name', $Name, '--dest', $Destination, '--input', $InputDirectory,
         '--icon', $Icon, '--app-version', $Version, '--vendor', $author, '--copyright', $copyright,
         '--main-jar', 'launcher.jar', '--main-class', 'launcher.MainKt', '--add-modules', (Get-LauncherModules),
-        '--jlink-options', '--strip-native-commands --strip-debug --no-man-pages --no-header-files --compress=2',
+        '--jlink-options', '--strip-native-commands --strip-debug --no-man-pages --no-header-files --compress=zip-6',
+        '--java-options', '--enable-native-access=ALL-UNNAMED',
         '--java-options', '-Dfile.encoding=UTF-8', '--java-options', '-Djava.io.tmpdir=$APPDIR/../LauncherData/Temp'
     )
     & "$Jdk/bin/jpackage.exe" @arguments

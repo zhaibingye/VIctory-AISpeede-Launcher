@@ -14,14 +14,20 @@ internal object VodkaPackage {
     private const val SHADERS = "0a68e7721ad8519e92ac6ab22d5739d1e4792c13b4d7d63585a5a35e46241805"
     private val id = Regex("VODKA-BUILD-ID:([0-9a-f]{12}-[0-9]{14});")
     private val required = listOf(VodkaAdapter.binary, VODKA_CORE, SCRIPT)
-    private val extras = listOf("LICENSE", "README.md", "CHANGELOG.md", "licenses/D3D12MA-LICENSE.txt",
-        "licenses/D3D12MA-NOTICES.txt", "licenses/VI-Ultrawide-CREDITS.txt")
+    private val extras = listOf("LICENSE", "README.md", "CHANGELOG.md")
 
     // VODKA owns the layout and binding formats in this tree. Archive paths are
     // checked by extractRelease, and inventoryTree rejects links on local import.
     private fun shaderResource(name: String) = name.startsWith("$SHADER_DIR/") && name.split('/').all(Releases::safePart)
 
-    fun packageFile(name: String) = name in required || name in extras || shaderResource(name)
+    fun packageFile(name: String) = name in required || name in extras || name.startsWith("licenses/") || shaderResource(name)
+
+    private fun licenseFiles(root: Path): List<String> {
+        val dir = root.resolve("licenses")
+        if (Files.notExists(dir, NOFOLLOW_LINKS)) return emptyList()
+        return inventoryTree(dir).filterNot { Files.isDirectory(it, NOFOLLOW_LINKS) }
+            .map { root.relativize(it).joinToString("/") }.sorted()
+    }
 
     private fun buildId(path: Path): String {
         require(Files.size(LocalFiles.file(path)) in 2..(128L shl 20)) { "VODKA 程序大小异常：$path" }
@@ -85,7 +91,7 @@ internal object VodkaPackage {
         val resources = shaderFiles(source)
         val stamp = receipt(source, resources)
         if (original.managedBy(root) && matchesReceipt(original) { stamp }) return original
-        val names = required + resources + extras.filter { Files.exists(source.resolve(it), NOFOLLOW_LINKS) } +
+        val names = required + resources + extras.filter { Files.exists(source.resolve(it), NOFOLLOW_LINKS) } + licenseFiles(source) +
             EngineComponent.vodka.flatMap { component ->
                 component.members.filter { it.presentAt(source) }.map { it.path }
             }

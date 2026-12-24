@@ -6,8 +6,6 @@ import java.io.InterruptedIOException
 import java.net.URI
 import javax.net.ssl.HttpsURLConnection
 
-private val githubHosts = setOf("api.github.com", "github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com", "github-releases.githubusercontent.com")
-
 internal enum class HttpContent { RELEASE_JSON, RELEASE_FILE }
 
 internal object DownloadHttp {
@@ -25,15 +23,12 @@ internal object DownloadHttp {
     internal fun <T> exchange(url: String, proxy: Boolean, content: HttpContent, control: TransferControl?,
                               headers: Map<String, String>, open: (URI) -> HttpsURLConnection,
                               body: (HttpsURLConnection, Int) -> T): T {
-        val trusted = githubHosts + setOf("git.larpcity.xyz", "git.gtahub.st", "yp.shapi.vip")
         val json = content == HttpContent.RELEASE_JSON
         var uri = URI.create(if (proxy) PROXY + url else url)
         repeat(8) {
-            val host = uri.host?.lowercase()
-            if (!uri.scheme.equals("https", ignoreCase = true) || host.isNullOrEmpty() ||
-                uri.userInfo != null || uri.port !in setOf(-1, 443)) fail("下载地址无效，需要标准 HTTPS 连接。")
-            if (host !in trusted && !(proxy && host == "edgeone.gh-proxy.org"))
-                fail("Untrusted HTTP redirect")
+            // Publishers choose their own CDN. Reapply range headers on every hop.
+            if (!uri.scheme.equals("https", ignoreCase = true) || uri.host.isNullOrEmpty() || uri.userInfo != null)
+                fail("下载地址无效，需要 HTTPS 连接。")
             checkRequest(control)
             val c = open(uri)
             try {
@@ -52,14 +47,14 @@ internal object DownloadHttp {
                 checkRequest(control)
                 when (status) {
                     301, 302, 303, 307, 308 -> {
-                        val next = c.getHeaderField("Location") ?: fail("Missing redirect location")
-                        uri = try { uri.resolve(next) } catch (e: IllegalArgumentException) { throw IOException("Invalid redirect", e) }
+                        val next = c.getHeaderField("Location") ?: fail("下载源未提供跳转地址。")
+                        uri = try { uri.resolve(next) } catch (e: IllegalArgumentException) { throw IOException("下载源返回的跳转地址无效。", e) }
                     }
                     else -> return body(c, status)
                 }
             } finally { c.disconnect() }
         }
-        fail("Too many redirects")
+        fail("下载源跳转次数过多。")
     }
 
     private fun fail(message: String): Nothing = throw IOException(message)

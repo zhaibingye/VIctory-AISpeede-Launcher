@@ -37,11 +37,9 @@ try {
     }
     $jdk = $env:JAVA_HOME
     if (-not $jdk -or -not (Test-Path -LiteralPath "$jdk/include/win32/jni_md.h")) {
-        $jdk = Get-ChildItem -Path "$root/.build-tools/jdk-*" -Directory -ErrorAction SilentlyContinue |
-            Where-Object { Test-Path -LiteralPath "$($_.FullName)/include/win32/jni_md.h" } |
-            Select-Object -First 1 -ExpandProperty FullName
+        $jdk = (& "$PSScriptRoot/prepare-jdk.ps1" -InfoOnly).Home
     }
-    if (-not $jdk) { throw 'The private-qbit JNI library needs JDK headers. Set JAVA_HOME or run prepare-jdk.ps1.' }
+    if (!(Test-Path -LiteralPath "$jdk/include/win32/jni_md.h")) { throw 'The private-qbit JNI library needs JDK headers. Set JAVA_HOME or run prepare-jdk.ps1.' }
     $commands += ('cl.exe {0} /LD /I"{1}\include" /I"{1}\include\win32" /Fe:private-qbit.dll ..\..\native\private-qbit.cpp /link /MACHINE:X64 /INCREMENTAL:NO /Brepro' -f $flags,$jdk)
     & $env:ComSpec /d /c ($commands -join ' && ')
     if ($LASTEXITCODE -ne 0) { throw "Native helper compilation failed ($LASTEXITCODE)." }

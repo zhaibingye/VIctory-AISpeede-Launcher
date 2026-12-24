@@ -36,7 +36,7 @@ class LauncherHandoffTest {
             gate.reopen(); assertFalse(downloads.closing); assertFalse(gate.available); assertEquals(0, restores)
             gate.startup { fail(it.message) }; sweeps.removeFirst()(null)
             assertTrue(gate.available); assertEquals(1, restores)
-            gate.seal { assertNull(it) }; seedStopped!!(); sweeps.removeFirst()(null)
+            gate.seal { assertNull(it) }; seedStopped(); sweeps.removeFirst()(null)
             assertFalse(gate.available)
             gate.verifySealed { assertNull(it) }; sweeps.removeFirst()(null)
             gate.reopen() // same operation after a synthetic translator startup failure

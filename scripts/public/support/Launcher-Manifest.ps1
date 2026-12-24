@@ -1,7 +1,7 @@
 #Requires -Version 5.1
 # SPDX-License-Identifier: GPL-3.0-only
-# Run on the fresh jpackage image before signing or hashing it. JDK 17's Windows
-# JLI looks up runtime\bin\java.dll through ANSI APIs before Java options apply.
+# Keep the UTF-8 manifest used to support mixed-language installation paths.
+# Check the fresh jpackage image before signing or hashing it.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Executable,

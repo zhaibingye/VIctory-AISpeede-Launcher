@@ -243,8 +243,38 @@ class VodkaTest {
         job.run(TransferControl({})) {}
     }
 
-    @Test fun publisherDoesNotRedirectToAnUnrelatedOrInsecureDownload() {
-        for (redirect in listOf("https://cdn.example/file", "http://git.gtahub.st/file", "https://other@git.gtahub.st/file")) {
+    @Test fun licenseAdditionsSurviveInstallationAndImport() {
+        val licenses = listOf("licenses/Archivo-OFL.txt", "licenses/NIS-LICENSE.txt", "licenses/addon/LICENSE")
+        val installed = installBundle(licenses.associateWith { it.toByteArray() })
+        val copy = importEngine(installed, root.resolve("other"))
+        for (name in licenses) assertEquals(name, Files.readString(copy.folder.resolve(name)))
+    }
+
+    @Test fun publisherRedirectsKeepRangeHeadersAndSignedQueryAcrossHosts() {
+        for (adapter in adapters) {
+            val headers = mapOf("Range" to "bytes=200-", "If-Range" to "\"abc\"")
+            val cdn = "https://cdn.example/downloads/file?token=a%2Bb%3D"
+            val hops = mutableListOf<String>()
+            val body = DownloadHttp.exchange(adapter.site, false, HttpContent.RELEASE_FILE,
+                TransferControl({}), headers, { uri ->
+                    hops += uri.toString()
+                    ComponentReply(uri, when (hops.size) {
+                        1 -> "https://lucia.st/redirect"
+                        2 -> cdn
+                        else -> null
+                    }, byteArrayOf(42))
+                }) { c, status ->
+                assertEquals(200, status)
+                headers.forEach { (key, value) -> assertEquals(value, c.getRequestProperty(key)) }
+                c.inputStream.read()
+            }
+            assertEquals(42, body)
+            assertEquals(listOf(adapter.site, "https://lucia.st/redirect", cdn), hops)
+        }
+    }
+
+    @Test fun publisherRequiresAnHttpsDownloadWithoutEmbeddedCredentials() {
+        for (redirect in listOf("http://git.gtahub.st/file", "https://other@git.gtahub.st/file")) {
             var hits = 0
             assertFailsWith<IOException> {
                 DownloadHttp.exchange("https://git.gtahub.st/skuza/vodka", false, HttpContent.RELEASE_FILE,

@@ -78,11 +78,13 @@ def prepare(seven):
         stage = Path(folder)
         check_binary(WEBVIEW, CACHE / WEBVIEW)
         shutil.copyfile(CACHE / WEBVIEW, stage / WEBVIEW)
-        for engine, _, tag, name, url in engines:
+        for engine, variant, tag, name, url in engines:
             original = cached_engine(url)
             with zipfile.ZipFile(original) as z:
                 if engine == "larp":
-                    if not z.read("Larp/BUILD.txt").startswith(f"LarpCity {tag} ".encode()):
+                    suffix = {"NVIDIA": "", "AMD": "-amd", "Intel Arc": "-arc"}[variant]
+                    build = tag.replace("-rc.", suffix + "-rc.")
+                    if not z.read("Larp/BUILD.txt").startswith(f"LarpCity {build} - Windows {variant} (FULL)".encode()):
                         raise ValueError(f"Unexpected engine tag for {name}")
                 else:
                     z.getinfo("vodka-launcher.exe")
@@ -117,5 +119,6 @@ def prepare(seven):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--seven-zip", default=shutil.which("7z") or r"C:\Program Files\7-Zip\7z.exe")
+    local_7z = ROOT / ".build-tools/7zip/7z.exe"
+    parser.add_argument("--seven-zip", default=str(local_7z) if local_7z.is_file() else shutil.which("7z") or r"C:\Program Files\7-Zip\7z.exe")
     prepare(parser.parse_args().seven_zip)

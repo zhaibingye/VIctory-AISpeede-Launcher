@@ -91,7 +91,9 @@ internal class DownloadCenter(val log: (String) -> Unit, val changed: () -> Unit
     fun occupied(kind: DownloadKind) = rows.any { it.kind == kind && !it.canDismiss }
 
     private fun edt() = check(EventQueue.isDispatchThread()) { "DownloadCenter commands must run on the EDT" }
-    private fun note(message: String) { runCatching { log(message) } }
+    private fun note(message: String) {
+        try { log(message) } catch (_: Exception) { /* Logging must not interrupt a transfer. */ }
+    }
     private fun detail(e: Throwable) = e.localizedMessage ?: e.toString()
     private fun current(slot: Slot, attempt: Attempt) = slots[slot.row.kind] === slot && slot.attempt === attempt
     private fun parts(slot: Slot): Map<SeedPart, PartState> {

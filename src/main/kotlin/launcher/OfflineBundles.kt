@@ -16,13 +16,16 @@ internal object OfflineBundles {
             lines.associate { line ->
                 val (id, variant, tag, path, url) = line.split('|')
                 val build = EngineBuild(adapters.single { it.id == id }, variant)
-                val release = Release(tag, false, url.substringAfterLast('/'), build)
+                val release = Release(tag, "-rc." in tag, url.substringAfterLast('/'), build)
                 Releases.validateIdentity(release)
                 require(Releases.assetUrl(release) == url && Releases.safePart(path))
                 release to home.resolve(path)
             }
         }
     }
+
+    // Keep the bundled candidate available online too, including when its local ZIP is absent.
+    fun listed(release: Release) = release in archives
 
     fun available(adapter: TranslatorAdapter) = archives.mapNotNull { (release, path) ->
         release.takeIf { it.build?.adapter == adapter && Files.isRegularFile(path, NOFOLLOW_LINKS) }

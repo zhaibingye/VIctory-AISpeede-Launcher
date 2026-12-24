@@ -9,6 +9,9 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -43,7 +46,8 @@ private val highlight = Color(0xFFFFE7A6)
     val book = current.book
     val scope = rememberCoroutineScope()
     val focus = remember { FocusRequester() }
-    var query by remember(app.launchTab, app.adapter) { mutableStateOf("") }
+    val search = remember(app.launchTab, app.adapter) { TextFieldState() }
+    val query = search.text.toString()
     var found by remember { mutableStateOf<GuideMatch?>(null) }
     var term by remember { mutableStateOf("") }
     var opening by remember { mutableStateOf(false) }
@@ -51,7 +55,7 @@ private val highlight = Color(0xFFFFE7A6)
     fun open(id: GuidePageId, match: GuideMatch? = null) {
         term = if (match != null) query.trim() else ""
         found = match
-        query = ""
+        search.clearText()
         reader.select(id)
         app.launchTab = id.tab
     }
@@ -73,7 +77,7 @@ private val highlight = Color(0xFFFFE7A6)
         if (it.type != KeyEventType.KeyDown) false
         else when {
             it.key == Key.F && it.isCtrlPressed -> { focus.requestFocus(); true }
-            it.key == Key.Escape && query.isNotEmpty() -> { query = ""; true }
+            it.key == Key.Escape && query.isNotEmpty() -> { search.clearText(); true }
             else -> false
         }
     }) {
@@ -112,7 +116,7 @@ private val highlight = Color(0xFFFFE7A6)
                     }
                 }
                 val size = if (book == Guide.START) Modifier.width(if (compact) 174.dp else 255.dp) else Modifier.weight(1f)
-                SearchField(query, { query = it }, focus, size)
+                SearchField(search, focus, size)
                 if (compact) {
                     IconButton({ browse(null) }, enabled = !opening, modifier = Modifier.semantics { contentDescription = "浏览器阅读" }) {
                         Symbol(Mark.LINK)
@@ -120,7 +124,7 @@ private val highlight = Color(0xFFFFE7A6)
                 } else Action("浏览器阅读", { browse(null) }, enabled = !opening, symbol = Mark.LINK)
             }
             if (query.isNotBlank()) {
-                SearchResults(query.trim(), book, { query = "" }) { open(it.page, it) }
+                SearchResults(query.trim(), book, search::clearText) { open(it.page, it) }
             } else Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 if (!compact) ChapterIndex(current) { open(it) }
                 Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(9.dp)) {
@@ -159,21 +163,21 @@ private val highlight = Color(0xFFFFE7A6)
     }
 }
 
-@Composable private fun SearchField(query: String, update: (String) -> Unit, focus: FocusRequester, modifier: Modifier) {
+@Composable private fun SearchField(search: TextFieldState, focus: FocusRequester, modifier: Modifier) {
     var active by remember { mutableStateOf(false) }
-    BasicTextField(query, update, modifier.heightIn(min = 40.dp).focusRequester(focus)
+    BasicTextField(search, modifier.heightIn(min = 40.dp).focusRequester(focus)
         .onFocusChanged { active = it.isFocused }.semantics { contentDescription = "搜索全部教程" },
-        singleLine = true, textStyle = MaterialTheme.typography.bodyMedium.copy(color = Ink), cursorBrush = SolidColor(Accent),
-        decorationBox = { input ->
+        lineLimits = TextFieldLineLimits.SingleLine, textStyle = MaterialTheme.typography.bodyMedium.copy(color = Ink), cursorBrush = SolidColor(Accent),
+        decorator = { input ->
             Row(Modifier.fillMaxWidth().background(Paper, rounded).border(1.dp, if (active) Accent else Line, rounded)
                 .padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Symbol(Mark.SEARCH, Modifier.size(17.dp), Muted)
                 Box(Modifier.weight(1f)) {
-                    if (query.isEmpty()) Text("搜索全部教程", fontSize = 14.sp, color = Muted, maxLines = 1)
+                    if (search.text.isEmpty()) Text("搜索全部教程", fontSize = 14.sp, color = Muted, maxLines = 1)
                     input()
                 }
-                if (query.isNotEmpty()) Box(Modifier.size(26.dp).clip(CircleShape).clickable(onClickLabel = "清空搜索") { update("") },
+                if (search.text.isNotEmpty()) Box(Modifier.size(26.dp).clip(CircleShape).clickable(onClickLabel = "清空搜索", onClick = search::clearText),
                     contentAlignment = Alignment.Center) { Symbol(Mark.CLOSE, Modifier.size(16.dp)) }
             }
         })

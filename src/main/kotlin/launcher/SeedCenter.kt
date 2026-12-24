@@ -99,7 +99,10 @@ internal class SeedCenter internal constructor(
         private set
 
     private fun edt() = check(EventQueue.isDispatchThread()) { "SeedCenter commands must run on the EDT" }
-    private fun note(message: String) { status = message; runCatching { log(message) } }
+    private fun note(message: String) {
+        status = message
+        try { log(message) } catch (_: Exception) { /* The status is still visible in the UI. */ }
+    }
     private fun load(): Boolean {
         if (opened) return true
         try { store.open() } catch (e: Exception) { note("无法管理做种计划：${e.message ?: e}"); return false }

@@ -1,11 +1,11 @@
 Native code and data shipped inside skiko-awt-runtime-windows-x64
 ==================================================================
-Skiko v0.9.22.2 pins the Skia build m132-a00c390e98-1:
-https://github.com/JetBrains/skiko/blob/v0.9.22.2/skiko/gradle.properties
-https://github.com/JetBrains/skia-pack/releases/tag/m132-a00c390e98-1
-https://github.com/google/skia/tree/a00c390e98
+Skiko v0.156.1 pins the Skia build m156-6416302ae5:
+https://github.com/JetBrains/skiko/blob/v0.156.1/skiko/gradle.properties
+https://github.com/JetBrains/skia/releases/tag/m156-6416302ae5
+https://github.com/JetBrains/skia/tree/6416302ae5e66d164eb51100efb06c9eee332b99
 The dependency source repositories and revisions are pinned in:
-https://github.com/google/skia/blob/a00c390e98/DEPS
+https://github.com/JetBrains/skia/blob/6416302ae5e66d164eb51100efb06c9eee332b99/DEPS
 
 Skia, skcms, its graphics/text modules and Skia adapter code: Google Inc.
 and contributors (BSD-3-Clause; ../skia-LICENSE.txt and skia-*-LICENSE.txt).

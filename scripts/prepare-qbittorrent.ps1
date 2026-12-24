@@ -6,7 +6,10 @@ param([string]$SevenZip)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/deps-common.ps1"
 $root = Split-Path $PSScriptRoot -Parent
-if (-not $SevenZip) {
+if (!$SevenZip -and (Test-Path -LiteralPath "$root/.build-tools/7zip/7z.exe" -PathType Leaf)) {
+    $SevenZip = "$root/.build-tools/7zip/7z.exe"
+}
+if (!$SevenZip) {
     $cmd = Get-Command 7z.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($cmd) { $SevenZip = $cmd.Source } else { $SevenZip = Join-Path $env:ProgramFiles '7-Zip/7z.exe' }
 }

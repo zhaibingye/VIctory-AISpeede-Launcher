@@ -293,9 +293,9 @@ internal class UnpackController(private val app: LauncherState, private val home
     }
     fun dispose() {
         timer.stop()
-        if (!running) runCatching {
+        if (!running) try {
             if (progress?.phase == "testing") requestStop()
             child?.outputStream?.close()
-        }
+        } catch (_: java.io.IOException) { /* The helper may have already closed the pipe. */ }
     }
 }

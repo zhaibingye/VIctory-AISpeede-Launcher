@@ -71,14 +71,8 @@ internal object LarpAdapter : TranslatorAdapter("larp", "LarpCity", "git.larpcit
         return null
     }
 
-    override fun cacheTag(engine: LocalEngine, downloadedTag: String?): String? {
-        val suffix = when (engine.build.variant) {
-            "AMD" -> "-amd"
-            "Intel Arc" -> "-arc"
-            else -> ""
-        }
-        return engine.tag?.lowercase()?.removeSuffix(suffix)
-    }
+    override fun cacheTag(engine: LocalEngine, downloadedTag: String?) =
+        engine.tag?.lowercase()?.removeSuffix(suffix(engine.build.variant))
 
     override fun checkLaunch(engine: LocalEngine, root: Path, game: Path, confirm: (String) -> Boolean) {
         val config = engine.folder.resolve("game-dir.txt")
@@ -95,11 +89,19 @@ internal object LarpAdapter : TranslatorAdapter("larp", "LarpCity", "git.larpcit
 
     override val variants = listOf("NVIDIA", "AMD", "Intel Arc")
     val required = listOf("BUILD.txt", "series-s.cmd", "series-x.cmd", "bin/launch.ps1", "bin/larp.exe")
-    override fun asset(tag: String, variant: String) = when (variant) {
-        "NVIDIA" -> "larp-$tag-windows-FULL.zip"
-        "AMD" -> "larp-$tag-amd-windows-amd-FULL.zip"
-        "Intel Arc" -> "larp-$tag-arc-windows-arc-FULL.zip"
+    private fun suffix(variant: String) = when (variant) {
+        "NVIDIA" -> ""
+        "AMD" -> "-amd"
+        "Intel Arc" -> "-arc"
         else -> error("不支持的显卡包")
+    }
+
+    // RC archives insert the vendor before "-rc.N" in both the filename and BUILD.txt.
+    // The release URL, installation directory and selection always use the common tag.
+    override fun asset(tag: String, variant: String): String {
+        val vendor = suffix(variant)
+        val build = if ("-rc." in tag) tag.replace("-rc.", "$vendor-rc.") else tag + vendor
+        return "larp-$build-windows$vendor-FULL.zip"
     }
 
     override fun inspect(exe: Path): LocalEngine {
@@ -110,10 +112,11 @@ internal object LarpAdapter : TranslatorAdapter("larp", "LarpCity", "git.larpcit
             "请选择 LarpCity Windows FULL 完整包的 Larp 目录或 bin/larp.exe，需保留官方启动脚本。"
         }
         val line = LocalFiles.read(root.resolve("BUILD.txt"), 256 * 1024L).removePrefix("\uFEFF").lineSequence().first()
-        val build = Regex("""LarpCity (v[\w.-]+) - Windows (NVIDIA|AMD|Intel Arc) \(FULL\)""", RegexOption.IGNORE_CASE)
+        val build = Regex("""LarpCity (v[\w.-]+) - Windows (NVIDIA|AMD|Intel Arc) \(FULL\)(?: \[Test])?""", RegexOption.IGNORE_CASE)
             .matchEntire(line.trim()) ?: error("无法识别 LarpCity Windows FULL 版本：$line")
-        return LocalEngine(exe, EngineBuild(this, variants.single { it.equals(build.groupValues[2],true) }),
-            root, build.groupValues[1])
+        val variant = variants.single { it.equals(build.groupValues[2], true) }
+        val tag = build.groupValues[1].replace("${suffix(variant)}-rc.", "-rc.", ignoreCase = true)
+        return LocalEngine(exe, EngineBuild(this, variant), root, tag)
     }
 
     override fun prepare(engine: LocalEngine, game: Path, entry: Choice, data: Path): RuntimePlan {

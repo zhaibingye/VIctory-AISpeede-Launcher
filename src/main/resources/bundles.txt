@@ -1,4 +1,4 @@
-vodka|windows|v0.7.7|vodka.zip|https://git.gtahub.st/skuza/vodka/releases/download/v0.7.7/vodka-win64.zip
-larp|NVIDIA|v1.3.1|larp-nvidia.zip|https://git.larpcity.xyz/larpcity/larp/releases/download/v1.3.1/larp-v1.3.1-windows-FULL.zip
-larp|AMD|v1.3.1|larp-amd.zip|https://git.larpcity.xyz/larpcity/larp/releases/download/v1.3.1/larp-v1.3.1-amd-windows-amd-FULL.zip
-larp|Intel Arc|v1.3.1|larp-arc.zip|https://git.larpcity.xyz/larpcity/larp/releases/download/v1.3.1/larp-v1.3.1-arc-windows-arc-FULL.zip
+vodka|windows|v0.9.2|vodka.zip|https://git.gtahub.st/skuza/vodka/releases/download/v0.9.2/vodka-win64.zip
+larp|NVIDIA|v1.4-rc.3|larp-nvidia.zip|https://git.larpcity.xyz/larpcity/larp/releases/download/v1.4-rc.3/larp-v1.4-rc.3-windows-FULL.zip
+larp|AMD|v1.4-rc.3|larp-amd.zip|https://git.larpcity.xyz/larpcity/larp/releases/download/v1.4-rc.3/larp-v1.4-amd-rc.3-windows-amd-FULL.zip
+larp|Intel Arc|v1.4-rc.3|larp-arc.zip|https://git.larpcity.xyz/larpcity/larp/releases/download/v1.4-rc.3/larp-v1.4-arc-rc.3-windows-arc-FULL.zip
